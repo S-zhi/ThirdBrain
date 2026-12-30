@@ -5,10 +5,14 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
-from pydantic import BaseModel
 
 from src.gateway.auth import require_service_auth
-from src.knowledge.graph.models import GraphEdge
+from src.gateway.schemas import (
+    GraphEdge,
+    GraphQueryResponse,
+    LinkConfirmationRequest,
+    LinkConfirmationResponse,
+)
 from src.knowledge.graph.storage import MongoRelationGraphStore
 
 router = APIRouter(
@@ -24,33 +28,6 @@ def get_graph_store(request: Request) -> MongoRelationGraphStore | None:
     if mongo is None:
         return None
     return MongoRelationGraphStore(mongo)
-
-
-class GraphQueryResponse(BaseModel):
-    wiki_id: str
-    namespace: str
-    version: str
-    total_edges: int
-    edges: list[GraphEdge]
-
-
-class LinkConfirmationRequest(BaseModel):
-    source_artifact_id: str
-    target_artifact_id: str
-    relation_type: str
-    # 默认 True：人工审核默认通过，不强制 reviewer 显式 ack。LLM 抽取的关系
-    # 在 ``RelationGraphBuilder.upsert_artifact_edges`` 阶段已落库，
-    # 这里是审计/可观测接口，不再做写库动作。
-    confirmed: bool = True
-    notes: str = ""
-
-
-class LinkConfirmationResponse(BaseModel):
-    success: bool
-    message: str
-    source_artifact_id: str
-    target_artifact_id: str
-    status: str
 
 
 @router.get(
@@ -102,3 +79,15 @@ async def confirm_link(
         target_artifact_id=payload.target_artifact_id,
         status=status_str,
     )
+
+
+__all__ = [
+    "GraphEdge",
+    "GraphQueryResponse",
+    "LinkConfirmationRequest",
+    "LinkConfirmationResponse",
+    "confirm_link",
+    "get_graph_store",
+    "list_graph_edges",
+    "router",
+]

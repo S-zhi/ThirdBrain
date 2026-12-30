@@ -11,9 +11,13 @@ from typing import Annotated
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Query, Request
-from pydantic import BaseModel, Field
 
 from src.gateway.auth import require_service_auth
+from src.gateway.schemas import (
+    HeatmapCollectionsResponse,
+    HeatmapDataEntry,
+    HeatmapDataResponse,
+)
 from src.service.heatmap_counter import HeatmapCounter, HeatmapEntry
 
 router = APIRouter(
@@ -25,36 +29,6 @@ router = APIRouter(
 #: top_n 上下界。前端默认 100；上限 1000 防止误请求拉爆 Redis。
 _DEFAULT_TOP_N = 100
 _MAX_TOP_N = 1000
-
-
-class HeatmapDataEntry(BaseModel):
-    """热力图单条数据。"""
-
-    api_id: str = Field(..., description="RAG 文档里的 api_id 字段原值")
-    api_name: str = Field(..., description="从 api_id 启发式解析的展示名")
-    hits: int = Field(..., description="该 API 在 Redis 中的累计命中次数")
-    x: int = Field(..., description="0-indexed 排名；与 y 一一对应，便于 ECharts 绑定 dataIndex")
-    y: int = Field(..., description="= hits；ECharts value 轴直接用 y")
-    target_url: str = Field(..., description="在同源查询页中预填 API 标识符")
-
-
-class HeatmapDataResponse(BaseModel):
-    """``GET /api/v1/heatmap/data`` 响应。"""
-
-    code: int = 200
-    collection: str
-    total: int
-    data: list[HeatmapDataEntry]
-    keyword: str | None = None
-    disabled: bool = False
-
-
-class HeatmapCollectionsResponse(BaseModel):
-    """``GET /api/v1/heatmap/collections`` 响应。"""
-
-    code: int = 200
-    collections: list[str]
-    disabled: bool = False
 
 
 def get_heatmap_counter_or_none(request: Request) -> HeatmapCounter | None:
@@ -128,3 +102,14 @@ async def get_heatmap_data(
         keyword=keyword,
         disabled=False,
     )
+
+
+__all__ = [
+    "HeatmapCollectionsResponse",
+    "HeatmapDataEntry",
+    "HeatmapDataResponse",
+    "get_heatmap_counter_or_none",
+    "get_heatmap_data",
+    "list_heatmap_collections",
+    "router",
+]

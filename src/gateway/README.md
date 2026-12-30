@@ -1,49 +1,131 @@
-# Agent API 文档查询 Gateway
+# Gateway HTTP 契约
 
-Gateway 使用 FastAPI 暴露异步 HTTP 接口，负责请求校验、OpenAPI Schema、请求标识生成、
-Service 命令转换和 HTTP 响应转换。API 文档检索逻辑位于 `src/service`，Gateway 不直接访问
-索引、向量数据库或文档存储。
+所有 Gateway 自定义请求、响应、枚举和字段约束都定义在 [schemas.py](schemas.py)。
+新代码直接导入所需类型。旧模块与路由继续导出同一对象，调用方可以逐步改导入路径，
+无需改 JSON、路由、模型名或校验逻辑。
 
-## 当前状态
+```python
+from src.gateway.schemas import RetrievalQueryRequest
 
-查询链路已经接入：`name` 执行严格名称/API ID 查询，`semantic` 仅执行 dense 语义
-召回。每次查询都会 best-effort 保存 MongoDB 结果快照。请求格式不符合 Schema 时返回
-HTTP `422`，检索失败时单次接口返回 HTTP `503`。
-
-## 启动服务
-
-v1 所有 `/api/v1/*` 端点要求 `KNOWLEDGE_API_KEY`，支持 Bearer 和 `X-API-Key`。服务端未配置时返回 503，凭证错误时返回 401。配置与本地演示见[快速开始](../../README.md)。
-
-在项目根目录执行：
-
-```bash
-uv run uvicorn src.main:app --reload
+request = RetrievalQueryRequest(
+    query="CreateTensor",
+    wiki_id="wiki-1",
+    namespace="org.example.tensor.v1",
+    version="v1",
+    top_k=3,
+    update_wiki=False,
+)
+print(request.model_dump_json())
 ```
 
-默认地址：
+在根目录运行 `uv run uvicorn src.main:app --host 127.0.0.1`。
+[Swagger UI](http://127.0.0.1:8000/docs) 和 [OpenAPI JSON](http://127.0.0.1:8000/openapi.json)
+给出当前应用完整的字段类型、必填项和限制。运行 `uv run pytest tests/unit/test_gateway_schemas.py`
+检查兼容入口和路由绑定。部署配置见[交付说明](../../docs/V1_DELIVERY.md)。
 
-- API Base URL：`http://127.0.0.1:8000`
-- Swagger UI：<http://127.0.0.1:8000/docs>
-- OpenAPI JSON：<http://127.0.0.1:8000/openapi.json>
+## 公开接口
 
-## 接口概览
+下表路径均相对于 `/api/v1`。使用 `Authorization: Bearer …` 或 `X-API-Key`，
+两者同时提供时优先使用非空的后者。凭证错误或缺失返回 401，服务端未设置
+`KNOWLEDGE_API_KEY` 返回 503。鉴权与依赖异常可返回 FastAPI 的 `detail`。
+表中最后一列列出 OpenAPI 额外声明的业务错误。请求校验失败仍可能返回 422
+及 `detail` 列表，即使该操作将 422 描述为业务错误。
 
-| 方法 | 路径 | 用途 |
-| --- | --- | --- |
-| `POST` | `/api/v1/agent/query/once` | 执行一次 API 文档查询 |
-| `POST` | `/api/v1/agent/query/batch` | 批量执行 API 文档查询，最多 100 项 |
-| `POST` | `/api/v1/admin/rag-construction/markdown/extract` | 通过受信任来源 Adapter 提取单页 Markdown |
-| `POST` | `/api/v1/admin/rag-construction/yaml/convert` | 将 Markdown 转为指定 RAG Profile 的 YAML |
-| `POST` | `/api/v1/admin/rag-construction/zvec/index` | 校验 YAML 并写入指定 Zvec store |
-| `POST` | `/api/v1/admin/rag-construction/pipeline/run` | 执行提取、转换、入库的完整流程 |
+| 方法与路径 | 请求体或查询参数 | 200 响应 | 业务错误 |
+|---|---|---|---|
+| POST `/agent/query/once` | OnceQueryRequest | OnceQueryResponse | 503 GatewayError |
+| POST `/agent/query/batch` | BatchQueryRequest | BatchQueryResponse | 见各项 error |
+| POST `/knowledge/query` | KnowledgeQueryRequest | QueryKnowledgeResult | 503 KnowledgeGatewayError |
+| POST `/knowledge/update` | KnowledgeUpdateRequest | UpdateResult | 422、503 KnowledgeUpdateGatewayError |
+| POST `/retrieval/query` | RetrievalQueryRequest | QueryKnowledgeResult | 503 KnowledgeGatewayError |
+| GET `/graph/edges` | wiki_id、namespace、version、min_score | GraphQueryResponse | — |
+| POST `/graph/link/confirm` | LinkConfirmationRequest | LinkConfirmationResponse | — |
+| GET `/heatmap/collections` | 无 | HeatmapCollectionsResponse | — |
+| GET `/heatmap/data` | collection、top_n、keyword | HeatmapDataResponse | — |
+| POST `/admin/yaml-imports/batch` | BatchYamlImportRequest | BatchYamlImportResponse | 见各项 error |
+| POST `/admin/rag-construction/markdown/extract` | MarkdownExtractRequest | MarkdownExtractResponse | 502 RagConstructionErrorResponse |
+| POST `/admin/rag-construction/yaml/convert` | MarkdownConvertRequest | MarkdownConvertResponse | 422 RagConstructionErrorResponse |
+| POST `/admin/rag-construction/zvec/index` | ZvecIndexRequest | ZvecIndexResponse | 422、503 RagConstructionErrorResponse |
+| POST `/admin/rag-construction/pipeline/run` | PipelineRunRequest | PipelineRunResponse | 422、502、503 RagConstructionErrorResponse |
 
-两种接口都支持以下查询方式：
+应用还公开 `GET /health`，由 `src/main.py` 返回初始化状态字典。
+私有 `POST /internal/v1/agent-data/retrieval/context` 使用 `AgentDataRetrievalRequest`
+和 `QueryKnowledgeResult`，只接受匹配 `AGENT_PLATFORM_API_KEY` 的
+`X-Agent-Platform-Key`，不进入公开 OpenAPI。
+
+## 迁移清单与字段索引
+
+以下文件均位于 `src/gateway/`。五个 `*_schemas.py` 只保留兼容导出。
+各路由负责鉴权依赖、HTTP 参数和服务转换。`auth.py` 定义两种鉴权，
+`__init__.py` 导出路由。数据库、配置和知识领域模型仍由原模块维护。
+
+- **schemas.py → router.py**
+  `GatewayModel` 禁止多余字段，`NonEmptyString` 去除首尾空白并拒绝空串。
+  `QueryFilters` 固定 namespace、version，可选 language。`QueryRequestBase`
+  添加 query、query_type（`QueryType` 为 name 或 semantic）和 top_k。
+  `OnceQueryRequest` 使用这些字段。`BatchQueryRequest.items` 的 `BatchQueryItem`
+  另含 custom_id。`OnceQueryResponse` 返回 request_id、查询回显、记录信息、total 和
+  documents。`ApiDocumentResult` 包含标识、版本、弃用信息、签名、参数、返回值、示例、正文及分数。
+  `BatchQueryResponse` 返回 request_id、batch_id 和 results，其中 `BatchQueryResult`
+  以 custom_id 关联文档或错误。`RecordStatus` 为 recorded 或 failed。
+  `GatewayError` 含 code、message、request_id 和可选的 query_record_id、record_status。
+- **knowledge_query_schemas.py → knowledge_query_router.py**
+  `KnowledgeGatewayModel` 继承严格配置。`KnowledgeQueryRequest` 要求 query、wiki_id、
+  namespace、version。可选 rag_collection_ids、language、top_k（默认 10，1～50）、
+  budget（`QueryBudget` 默认 medium）、include_stale（默认 false）、expand_relations
+  （默认 true）、relation_limit（默认 6，0～20）。`KnowledgeGatewayError` 只有 code、message。
+- **retrieval_query_schemas.py → retrieval_router.py、agent_data_router.py**
+  `RetrievalQueryRequest` 在只读 Wiki 查询字段上增加 update_wiki（默认 true），可回退到原始 RAG。
+  原在 `agent_data_router.py` 的 `AgentDataRetrievalRequest` 复用只读字段，拒绝 update_wiki。
+  两条链路共用 `src.knowledge` 的 `QueryKnowledgeResult`，含范围、found、abstention、
+  knowledge_hits、source_hits、recall_capsule、预算与 trace。
+- **knowledge_update_schemas.py → knowledge_update_router.py**
+  `KnowledgeUpdateRequest` 包含 wiki（`WikiUpdateInput`）和可省略的 options（`UpdateOptions`）。
+  `UpdateResult` 返回操作 ID、状态、文档和制品计数、校验及索引结果。以上领域类型来自
+  `src.knowledge`。`KnowledgeUpdateGatewayError` 含 code、message、request_id、可选 operation_id。
+- **graph_router.py**
+  `GraphQueryResponse` 返回查询范围、total_edges、edges（`src.knowledge.graph.models.GraphEdge`）。
+  min_score 默认 0.2，范围 0～1。`LinkConfirmationRequest` 接收 source_artifact_id、
+  target_artifact_id、relation_type、confirmed（默认 true）、notes（默认空串）。
+  `LinkConfirmationResponse` 回显两个 ID、success、message 和 approved/rejected 状态，
+  不写库。图与热力图模型沿用 Pydantic 默认的额外字段处理。
+- **heatmap_router.py**
+  `HeatmapCollectionsResponse` 返回 collections，`HeatmapDataResponse` 返回 collection、total、
+  keyword 和 data。两者都有 code 和 disabled。collection 必填，top_n 默认 100（1～1000），
+  keyword 可选。`HeatmapDataEntry` 含 api_id、api_name、hits、坐标 x/y 和同源 target_url。
+- **yaml_import_schemas.py → yaml_import_router.py**
+  `BatchYamlImportRequest.items` 的 `YamlImportItem` 含 custom_id、file_path、collection
+  （`CollectionName` 规则见下文）。`BatchYamlImportResponse` 含 request_id、status
+  （`YamlImportBatchStatus` 为 succeeded、partial 或 failed）、成功/重复/失败计数和 results。
+  `YamlImportResult` 回显输入、status（`YamlImportItemStatus` 为 inserted、duplicate 或 failed）、
+  schema_version、inserted_id 和 error。
+- **rag_construction_schemas.py → rag_construction_router.py**
+  `MarkdownExtractRequest.source` 是带 source_id 和 url 的 `MarkdownSource`。
+  `MarkdownConvertRequest` 含 profile_id、markdown、source_name、source_url 和 hints。
+  `MarkdownContent` 限制正文或 YAML 为 1～2,000,000 字符，`SourceName` 为 1～255 字符。
+  `MarkdownExtractResponse` 和 `MarkdownConvertResponse` 都返回 request_id、status 和 artifact。
+  `MarkdownArtifactResponse` 含来源、标题、Markdown 和哈希。`YamlArtifactResponse`
+  含 profile、schema 版本、来源名、document、yaml_content 和哈希。
+  `ZvecIndexRequest` 含 profile_id、store_alias、yaml_content、source_name 和 dry_run。
+  `ZvecIndexResponse` 返回请求、profile、状态、计数、document_ids、vector_store
+  （`ZvecStoreResponse` 的 alias、backend、collection_name）和 errors
+  （`IndexErrorResponse` 的 document_id、message）。
+  `PipelineRunRequest` 组合 source、profile_id、store_alias、hints 和 `PipelineRunOptions`
+  （dry_run、include_intermediate_artifacts，默认都为 false）。`PipelineRunResponse`
+  包含 request_id、run_id、profile、库、状态、index、可选 markdown/yaml 和 stages
+  （`PipelineStageResponse` 的 name、status、duration_ms）。`ConstructionStatus`
+  为 succeeded、partial、failed 或 dry_run。`RagConstructionErrorResponse`
+  含 code、message、request_id、failed_stage 和 completed_stages。
+
+## Agent 查询
+
+单次与批量均支持以下方式。
 
 - `name`：根据函数名或完整 API ID 精确查询，例如 `DataStoreBarrier`、
   `com.huawei.cann.ascendc.op.910beta3.datastorebarrier`。
 - `semantic`：根据自然语言描述查询，例如“把字符串转换成时间”。
 
-## 请求字段
+### 请求字段
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
@@ -54,7 +136,7 @@ uv run uvicorn src.main:app --reload
 | `filters.version` | `string` | 是 | 精确版本 |
 | `filters.language` | `string \| null` | 否 | 按语言过滤 |
 
-所有请求模型都禁止未知字段。非空字符串字段会先去除首尾空格再校验。
+Agent 查询模型禁止未知字段。非空字符串字段会先去除首尾空格再校验。
 
 ## 单次查询
 
@@ -206,11 +288,14 @@ curl -i -X POST 'http://127.0.0.1:8000/api/v1/agent/query/batch' \
 客户端安装了 `httpx` 时，可以这样调用：
 
 ```python
+import os
+
 import httpx
 
 
 response = httpx.post(
     "http://127.0.0.1:8000/api/v1/agent/query/once",
+    headers={"X-API-Key": os.environ["KNOWLEDGE_API_KEY"]},
     json={
         "query": "DataStoreBarrier",
         "query_type": "name",
@@ -364,9 +449,9 @@ Service 的同步 Zvec/Embedding 调用在线程中执行；检索失败由 Gate
 写入约定：
 
 - 一个 YAML 文件对应一条 MongoDB 记录，除稳定 `_id` 外不改变字段层级。
-- 同时兼容扁平 Schema 1.0 和包含 `documents` 的 Schema 2.0；Schema 2.0 不拆分记录。
+- 兼容扁平 Schema 1.0 和包含 `documents` 的 Schema 2.0、2.1，后两者不拆分记录。
 - 批次允许 1～100 项，单项失败不影响其他文件。
-- Schema 1.0 使用顶层 `chunk_id`、Schema 2.0 使用 `source.content_hash` 判断重复；重复导入
+- Schema 1.0 使用顶层 `chunk_id`、Schema 2.0、2.1 使用 `source.content_hash` 判断重复；重复导入
   不新增记录，单项状态返回 `duplicate`，`inserted_id` 返回已有记录 ID。
 - Collection 名必须匹配 `^[a-z][a-z0-9_]{0,62}$`。
 

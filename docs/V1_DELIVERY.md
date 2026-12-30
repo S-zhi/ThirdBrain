@@ -1,4 +1,14 @@
-# ThirdBrain v1.0.0 交付说明
+# ThirdBrain v1 交付说明
+
+## v1.2 网关契约与检索体验
+
+基线为 `main` 的 `756e266`。
+
+- #75 将 Gateway 自定义模型集中到 [schemas.py](../src/gateway/schemas.py)。旧路径仍可导入，公开 OpenAPI 不变。参见[接口与字段清单](../src/gateway/README.md)。
+- #104 修复 `src.script.ingest` 的整批重复跳过路径。批内同一 ID 的内容一致且全部跳过时，记录为 `skipped`，CLI 返回 0。忽略摄取时间差异，保留内容冲突和解析失败。此规则不查询历史集合，也不改变管理接口的导入状态。
+- `/web/` 支持综合检索和精确名称查询。可调整命名空间、版本和结果上限，查看耗时、展开契约并复制文档。运行 `uv run python tests/manual/smoke_web.py` 自动启动并清理离线演示。需系统 Chrome、Chromium 或 `uv run playwright install chromium`。使用现有演示时设置 `DEMO_PORT` 和相同的 `KNOWLEDGE_API_KEY`。
+
+本轮单测通过 622 项、跳过 28 项。MongoDB 8.0.12 单节点副本集、Redis 和真实 Zvec 联测通过 663 项，跳过 9 项百炼实测和 1 项外部语料测试。Benchmark 2 项通过。OpenAPI 的 15 条路径和 85 个组件与基线一致。Chrome 在 1440 和 390 像素均通过，无控制台错误、页面异常、控件重叠或横向溢出。仍有一条 Starlette TestClient 弃用警告。
 
 ## v1.1 可靠性、原子性与性能
 
@@ -32,14 +42,25 @@ uv run python -m src.cli.demo
 
 ## 持久化部署与边界
 
-按 [README](../README.md) 配置环境并用 `uv run uvicorn src.main:app` 启动。首次需导入数据。使用单进程访问本地 Zvec，避免 Studio 或第二写入进程持锁。切换模型或维度应换集合重建。
+从 [.env.example](../.env.example) 创建本机配置，生产用进程管理器注入密钥。鉴权和 Redis 直接读取进程环境。使用文件时在仓库根目录运行以下命令。
+
+```bash
+uv sync --locked
+uv run uvicorn src.main:app --host 127.0.0.1 --workers 1 --env-file .env
+```
+
+1. **MongoDB** 使用已初始化且有主节点的副本集。配置含认证、TLS、实际主机和 `replicaSet` 的 `RAG_MONGO_URI`，指定 `RAG_MONGO_DATABASE`，启用 `RAG_MONGO_USE_TRANSACTIONS=true`。首次部署用 `RAG_MONGO_INIT_MODE=auto`，确保服务账号可建集合和索引。单机模式关闭事务，发布边界见 #42。
+2. **Redis** 热力图需 `REDIS_ENABLED=true`、可访问的 `REDIS_URL` 和环境独立的 `REDIS_KEY_PREFIX`。模板默认关闭，省略开关则尝试连接。启动时连接失败仅影响热力图。
+3. **向量检索** 默认百炼使用 `DASHSCOPE_API_KEY` 和 `config.yaml` 的 `qwen3.7-text-embedding`（2048 维）。本地方案将 `embedder.type` 设为 `local`，预缓存 `sentence-transformers/all-MiniLM-L6-v2`（384 维），安装和启动命令分别使用 `uv sync --locked --extra local` 和 `uv run --extra local uvicorn …`。单进程独占持久化的 `zvec.collection_path`。首次导入选 `store_alias=default`，切换模型或维度时在新集合重建，再切换读取配置。
+4. **反向代理** 在同源 HTTPS 入口终止 TLS，先做用户认证、授权和限流。浏览器仅需 GET `/web/*`、`/health` 和 POST `/api/v1/retrieval/query`、`/api/v1/agent/query/once`。代理移除客户端的鉴权头，再按授权注入服务端 `X-API-Key`，避免记录凭证。综合检索请求必须限制 `update_wiki=false`，该字段在 API 中默认开启。管理、写入、内部接口和文档页留在受控网络。
+5. **验收** 检查 `/health` 中 status、mongo、auth_configured、embedding_configured 和预期的 redis 状态。再用已入库的名称和版本查一次，换到不存在的版本确认无命中。仅有 HTTP 200 无法证明模型凭证或集合内容有效。
 
 | 接口 | 行为 |
 |---|---|
 | `GET /health` | 返回 200 表示存活。检查 `status` 和初始化标志。未持续探测凭证、外部网络或索引内容 |
 | `POST /api/v1/admin/yaml-imports/batch` | 从 `RAG_YAML_IMPORT_ALLOWED_ROOTS` 允许的服务端路径幂等写入 MongoDB，不生成向量 |
 | `POST /api/v1/admin/rag-construction/zvec/index` | 请求体传 `yaml_content` 和 `store_alias`。使用 `default` 写入查询集合，省略别名则写入 `schema21` 影子集合 |
-| `POST /api/v1/agent/query/once`、`batch` | 名称或语义查询，强制 namespace 和 version，MongoDB 记录快照 |
+| `POST /api/v1/agent/query/once`、`batch` | 名称或语义查询，强制 namespace 和 version，MongoDB 尽力记录快照。网页精确名称使用 once |
 | `POST /api/v1/retrieval/query` | 先查已发布 Wiki，未命中或弱命中再查原始 RAG。`/web/` 按同源调用并关闭自动写回 |
 | `POST /api/v1/knowledge/query`、`update` | 查询已发布知识。更新需要 `KNOWLEDGE_LLM_API_KEY` 或 `OPENAI_API_KEY` |
 | `GET /api/v1/heatmap/data`、`collections` | Redis 可选，缺失时返回 disabled。图查询见 `GET /api/v1/graph/edges` |
@@ -61,7 +82,7 @@ uv run python -m src.cli.demo
 
 另修复图构建统计对象不可写、Zvec 返回失败状态却计入成功、目录摄取入口缺失及测试模块被整组忽略等问题。锁定 Python 3.14，默认安装无需 Torch。
 
-## 验证记录
+## v1.0 验证记录
 
 | 命令 | 结果 |
 |---|---|

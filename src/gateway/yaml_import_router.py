@@ -8,10 +8,10 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from src.gateway.auth import require_service_auth
-from src.gateway.schemas import GatewayError
-from src.gateway.yaml_import_schemas import (
+from src.gateway.schemas import (
     BatchYamlImportRequest,
     BatchYamlImportResponse,
+    GatewayError,
     YamlImportBatchStatus,
     YamlImportItemStatus,
     YamlImportResult,

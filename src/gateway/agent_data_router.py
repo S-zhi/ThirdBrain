@@ -6,35 +6,17 @@ from typing import Annotated, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import JSONResponse
-from pydantic import Field, StringConstraints
 
 from src.gateway.auth import require_agent_platform_auth
-from src.gateway.knowledge_query_schemas import KnowledgeGatewayError, KnowledgeGatewayModel
+from src.gateway.schemas import (
+    AgentDataRetrievalRequest,
+    KnowledgeGatewayError,
+    KnowledgeGatewayModel,
+    NonEmptyString,
+)
 from src.knowledge import QueryBudget, QueryKnowledgeOptions, QueryKnowledgeResult, QueryScope
 from src.knowledge.readers import KnowledgeReaderError
 from src.retrieve.pipeline import RetrievalPipelineService, SourceReaderError
-
-NonEmptyString = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
-
-
-class AgentDataRetrievalRequest(KnowledgeGatewayModel):
-    """Agent Platform 调用 Core 统一检索的数据契约。
-
-    有意不提供 ``update_wiki``，防止一次 Agent 查询变成 Knowledge 写入。
-    """
-
-    query: NonEmptyString
-    wiki_id: NonEmptyString
-    rag_collection_ids: tuple[NonEmptyString, ...] = ()
-    namespace: NonEmptyString
-    version: NonEmptyString
-    language: NonEmptyString | None = None
-    top_k: int = Field(default=10, ge=1, le=50)
-    budget: QueryBudget = QueryBudget.MEDIUM
-    include_stale: bool = False
-    expand_relations: bool = True
-    relation_limit: int = Field(default=6, ge=0, le=20)
-
 
 router = APIRouter(
     prefix="/internal/v1/agent-data",
@@ -94,3 +76,16 @@ async def retrieve_context(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             content=response.model_dump(mode="json"),
         )
+
+
+__all__ = [
+    "AgentDataRetrievalRequest",
+    "KnowledgeGatewayError",
+    "KnowledgeGatewayModel",
+    "NonEmptyString",
+    "QueryBudget",
+    "QueryKnowledgeResult",
+    "get_retrieval_pipeline_service",
+    "retrieve_context",
+    "router",
+]

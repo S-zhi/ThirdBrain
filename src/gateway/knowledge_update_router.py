@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, Request, status
 from fastapi.responses import JSONResponse
 
 from src.gateway.auth import require_service_auth
-from src.gateway.knowledge_update_schemas import (
+from src.gateway.schemas import (
     KnowledgeUpdateGatewayError,
     KnowledgeUpdateRequest,
 )

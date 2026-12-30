@@ -8,8 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import JSONResponse
 
 from src.gateway.auth import require_service_auth
-from src.gateway.knowledge_query_schemas import KnowledgeGatewayError
-from src.gateway.retrieval_query_schemas import RetrievalQueryRequest
+from src.gateway.schemas import KnowledgeGatewayError, RetrievalQueryRequest
 from src.knowledge import QueryKnowledgeOptions, QueryKnowledgeResult, QueryScope
 from src.knowledge.readers import KnowledgeReaderError
 from src.retrieve.pipeline import RetrievalPipelineService, SourceReaderError
