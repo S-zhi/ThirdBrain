@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, cast
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import JSONResponse
 
+from src.gateway.auth import require_service_auth
 from src.gateway.schemas import (
     ApiDocumentResult,
     BatchQueryItem,
@@ -17,6 +18,7 @@ from src.gateway.schemas import (
     GatewayError,
     OnceQueryRequest,
     OnceQueryResponse,
+    RecordStatus,
 )
 from src.service import (
     AgentApiDocument,
@@ -29,7 +31,11 @@ from src.service import (
     BatchAgentQueryResult,
 )
 
-router = APIRouter(prefix="/api/v1/agent/query", tags=["Agent API 文档查询"])
+router = APIRouter(
+    prefix="/api/v1/agent/query",
+    tags=["Agent API 文档查询"],
+    dependencies=[Depends(require_service_auth)],
+)
 
 
 def get_agent_query_service(request: Request) -> AgentQueryService:
@@ -40,7 +46,7 @@ def get_agent_query_service(request: Request) -> AgentQueryService:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Agent query service is unavailable",
         )
-    return service
+    return cast(AgentQueryService, service)
 
 
 def _service_error_response(
@@ -53,7 +59,7 @@ def _service_error_response(
         message=str(error),
         request_id=request_id,
         query_record_id=error.query_record_id,
-        record_status=error.record_status.value,
+        record_status=RecordStatus(error.record_status.value),
     )
     return JSONResponse(
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -110,9 +116,7 @@ def _to_batch_result_response(
     documents: list[ApiDocumentResult] = []
     total = 0
     if result.result is not None:
-        documents = [
-            _to_document_response(document) for document in result.result.documents
-        ]
+        documents = [_to_document_response(document) for document in result.result.documents]
         total = result.result.total
 
     error = None
@@ -122,13 +126,13 @@ def _to_batch_result_response(
             message=result.error.message,
             request_id=request_id,
             query_record_id=result.query_record_id,
-            record_status=result.record_status.value,
+            record_status=RecordStatus(result.record_status.value),
         )
 
     return BatchQueryResult(
         custom_id=result.custom_id,
         query_record_id=result.query_record_id,
-        record_status=result.record_status.value,
+        record_status=RecordStatus(result.record_status.value),
         query=item.query,
         query_type=item.query_type,
         documents=documents,
@@ -165,7 +169,7 @@ async def query_once(
     return OnceQueryResponse(
         request_id=request_id,
         query_record_id=result.query_record_id,
-        record_status=result.record_status.value,
+        record_status=RecordStatus(result.record_status.value),
         query=payload.query,
         query_type=payload.query_type,
         documents=[_to_document_response(document) for document in result.documents],
@@ -186,9 +190,7 @@ async def query_batch(
     request_id = str(uuid4())
     batch_id = str(uuid4())
     commands = tuple(
-        BatchAgentQueryCommand(
-            custom_id=item.custom_id, query=_to_service_command(item)
-        )
+        BatchAgentQueryCommand(custom_id=item.custom_id, query=_to_service_command(item))
         for item in payload.items
     )
     results = await service.query_batch(

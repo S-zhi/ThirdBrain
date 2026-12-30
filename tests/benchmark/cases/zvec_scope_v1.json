@@ -1,0 +1,8 @@
+{
+  "schema_version": "1.0",
+  "cases": [
+    {"query": "CreateTensor", "namespace": "org.example.tensor.v1", "version": "v1", "expected_ids": ["org.example.tensor.v1.CreateTensor"], "prd_points": ["P2", "P3"]},
+    {"query": "org.example.tensor.v1.CreateTensor", "namespace": "org.other.tensor.v1", "version": "v1", "expected_ids": [], "prd_points": ["P3"]},
+    {"query": "CreateTensor", "namespace": "org.example.tensor.v1", "version": "v2", "expected_ids": [], "prd_points": ["P2"]}
+  ]
+}

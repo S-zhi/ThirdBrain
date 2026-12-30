@@ -1,0 +1,27 @@
+schema_version: "2.1"
+uuid: null
+source:
+  source_path: "demo.md"
+  source_url: null
+  content_hash: "sha256:0b56582833d4608caedb5831cb250e87d3ee1f34d99da35fd0c3c8ab67fcb9e6"
+  source_markdown: "CreateTensor 创建张量。调用 Tensor *CreateTensor(Desc *desc) 时需传入非空描述符。"
+  preprocess_markdown: "CreateTensor 创建张量。调用 Tensor *CreateTensor(Desc *desc) 时需传入非空描述符。"
+  resources: []
+documents:
+  - name: CreateTensor
+    namespace: org.example.tensor
+    version: v1
+    language: cpp
+    use:
+      summary: {value: 创建张量, is_ai: false}
+      description: {value: 根据非空描述符创建张量。, is_ai: false}
+      category: {value: function, is_ai: false}
+      prerequisites: []
+      examples: []
+      product_support: []
+      function_details:
+        signature: {value: "Tensor *CreateTensor(Desc *desc)", is_ai: false}
+        input_parameters: []
+        output_parameters: []
+      data_structure:
+        fields: []

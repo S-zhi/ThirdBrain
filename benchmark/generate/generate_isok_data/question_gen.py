@@ -11,9 +11,12 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from selector import SelectionResult
-
-from config import DEFAULT_QUESTION_COUNT, llm_call, load_prompt
+from benchmark.generate.generate_isok_data.config import (
+    DEFAULT_QUESTION_COUNT,
+    llm_call,
+    load_prompt,
+)
+from benchmark.generate.generate_isok_data.selector import SelectionResult
 
 
 @dataclass

@@ -1,11 +1,14 @@
 """_to_results 单元测试（覆盖 zvec 不同返回结构的兜底）。"""
+
 from types import SimpleNamespace
+from typing import ClassVar
 
 from src.dao.emb.searcher import _to_results
 
 
 class FakeDoc:
     """模拟 zvec 返回的 Doc-like 对象（属性访问）。"""
+
     def __init__(self, id, fields, score=0.5):
         self.id = id
         self.fields = fields
@@ -107,11 +110,13 @@ class TestSearchByNameHeuristics:
         class FakeColl:
             def query(self, **kwargs):
                 called_with.append(kwargs)
+
                 # 模拟 zvec 返回：单条结果
                 class FakeDoc:
                     id = "matched"
-                    fields = {"name": "foo"}
+                    fields: ClassVar[dict[str, str]] = {"name": "foo"}
                     score = 0.0
+
                 return [FakeDoc()]
 
         class FakeEmb:
@@ -122,9 +127,10 @@ class TestSearchByNameHeuristics:
                 raise AssertionError("embed 不该被调，因为短路已经命中")
 
         from src.dao.emb.searcher import search
+
         results = search(
             FakeColl(),
-            SearchQuery(text="foo"),  # 像 identifier
+            SearchQuery(text="foo", namespace="ns.op", version="v1"),  # 像 identifier
             FakeEmb(),
         )
         assert len(results) == 1
@@ -132,3 +138,14 @@ class TestSearchByNameHeuristics:
         # 验证 query 确实带 filter=name
         assert "filter" in called_with[0]
         assert "name = 'foo'" in called_with[0]["filter"]
+
+
+def test_skip_non_numeric_and_non_finite_scores() -> None:
+    raw = [
+        {"id": "bad", "score": "invalid"},
+        {"id": "nan", "score": float("nan")},
+        {"id": "huge", "score": 10**400},
+        {"id": "inf", "score": float("inf")},
+        {"id": "ok", "score": 0.42},
+    ]
+    assert [result.doc_id for result in _to_results(raw)] == ["ok"]

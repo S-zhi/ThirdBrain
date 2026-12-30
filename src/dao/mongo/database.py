@@ -46,8 +46,8 @@ class MongoDatabase:
         故意延迟：让单测可以快速构造实例、方便依赖注入。
         """
         self._settings = settings or get_mongo_settings()
-        self._client: AsyncMongoClient | None = None
-        self._db: AsyncDatabase | None = None
+        self._client: AsyncMongoClient[dict[str, Any]] | None = None
+        self._db: AsyncDatabase[dict[str, Any]] | None = None
 
     # ---- 属性 ----
 
@@ -57,26 +57,21 @@ class MongoDatabase:
         return self._settings
 
     @property
-    def client(self) -> AsyncMongoClient:
+    def client(self) -> AsyncMongoClient[dict[str, Any]]:
         """返回已连接的客户端；未连接时抛 :class:`DAOUnavailableError`。
 
         故意 fail-fast：DAO 在出错时能立刻看到根因是"还没连接"，而不是
         报一个莫名其妙的 ``AttributeError: 'NoneType' has no ...``。
         """
         if self._client is None:
-            raise DAOUnavailableError(
-                "MongoDB client not connected; call connect() first"
-            )
+            raise DAOUnavailableError("MongoDB client not connected; call connect() first")
         return self._client
 
     @property
-    def db(self) -> AsyncDatabase:
-        """返回已连接的数据库句柄；未连接时抛 :class:`DAOUnavailableError`。
-        """
+    def db(self) -> AsyncDatabase[dict[str, Any]]:
+        """返回已连接的数据库句柄；未连接时抛 :class:`DAOUnavailableError`。"""
         if self._db is None:
-            raise DAOUnavailableError(
-                "MongoDB database not connected; call connect() first"
-            )
+            raise DAOUnavailableError("MongoDB database not connected; call connect() first")
         return self._db
 
     @property
@@ -117,7 +112,7 @@ class MongoDatabase:
             return
 
         uri = self._settings.uri.get_secret_value()
-        new_client = AsyncMongoClient(
+        new_client: AsyncMongoClient[dict[str, Any]] = AsyncMongoClient(
             uri,
             appname=self._settings.app_name,
             serverSelectionTimeoutMS=self._settings.server_selection_timeout_ms,
@@ -143,9 +138,7 @@ class MongoDatabase:
                 await new_client.close()
             except Exception:  # noqa: BLE001, S110
                 pass
-            raise DAOUnavailableError(
-                f"MongoDB ping failed: {type(exc).__name__}"
-            ) from exc
+            raise DAOUnavailableError(f"MongoDB ping failed: {type(exc).__name__}") from exc
         except Exception:
             try:
                 await new_client.close()
@@ -197,9 +190,7 @@ class MongoDatabase:
                 "MongoDB server selection timed out; check URI and service availability"
             ) from exc
         except PyMongoError as exc:
-            raise DAOUnavailableError(
-                f"MongoDB ping failed: {type(exc).__name__}"
-            ) from exc
+            raise DAOUnavailableError(f"MongoDB ping failed: {type(exc).__name__}") from exc
 
     # ---- Collection 句柄 ----
 

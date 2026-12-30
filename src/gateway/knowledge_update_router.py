@@ -62,7 +62,7 @@ def _error_response(
     response_model=UpdateResult,
     summary="将 Wiki 文档编译并发布为带证据的 Knowledge Artifact",
     responses={
-        status.HTTP_422_UNPROCESSABLE_ENTITY: {
+        status.HTTP_422_UNPROCESSABLE_CONTENT: {
             "model": KnowledgeUpdateGatewayError,
             "description": "请求无法通过 Knowledge 更新校验",
         },
@@ -94,10 +94,10 @@ async def update_knowledge(
             code="KNOWLEDGE_UPDATE_INVALID",
             message="Knowledge 更新请求不符合当前 Wiki 写入规则",
             request_id=request_id,
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         )
-    except Exception as error:  # noqa: BLE001 - Gateway 不泄露 provider/存储内部异常。
-        logger.exception("gateway.knowledge_update.unexpected_error: %s", str(error))
+    except Exception:
+        logger.exception("gateway.knowledge_update.unexpected_error")
         return _error_response(
             code="KNOWLEDGE_UPDATE_UNAVAILABLE",
             message="Knowledge 写入暂时不可用",

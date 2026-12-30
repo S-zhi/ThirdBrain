@@ -9,12 +9,11 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from answer_gen import AnswerResult, generate_answers
-from question_gen import generate_questions
-from scanner import ScanResult, scan_documents
-from selector import SelectionResult, select_apis
-
-from config import DEFAULT_OUTPUT, DEFAULT_QUESTION_COUNT
+from benchmark.generate.generate_isok_data.answer_gen import AnswerResult, generate_answers
+from benchmark.generate.generate_isok_data.config import DEFAULT_OUTPUT, DEFAULT_QUESTION_COUNT
+from benchmark.generate.generate_isok_data.question_gen import generate_questions
+from benchmark.generate.generate_isok_data.scanner import ScanResult, scan_documents
+from benchmark.generate.generate_isok_data.selector import SelectionResult, select_apis
 
 
 @dataclass
@@ -241,8 +240,7 @@ def run_pipeline(
         # ── 并行模式 ──
         allocations = _pre_allocate_docs(scan_result, question_count)
         selections = [
-            select_apis(scan_result, docs_dir, doc_override=alloc)
-            for alloc in allocations
+            select_apis(scan_result, docs_dir, doc_override=alloc) for alloc in allocations
         ]
 
         actual_workers = min(workers, question_count)
@@ -332,7 +330,7 @@ def _run_mock_pipeline(
     print("  Benchmark Pipeline (MOCK MODE)")
     print("=" * 60)
 
-    from scanner import DocSummary, SimilarGroup
+    from benchmark.generate.generate_isok_data.scanner import DocSummary, SimilarGroup
 
     md_files = sorted(docs_dir.glob("*.md"))
     if not md_files:

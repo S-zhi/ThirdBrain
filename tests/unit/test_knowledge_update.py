@@ -504,7 +504,9 @@ from src.knowledge.openai_extractor import KnowledgeExtractionError
 
 
 @pytest.mark.asyncio
-async def test_update_one_handles_knowledge_extraction_error() -> None:
+async def test_update_one_handles_knowledge_extraction_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """提取阶段抛出 KnowledgeExtractionError 时应返回 NEEDS_REVIEW + KNOWLEDGE_UPDATE_LLM_ERROR。"""
     repository = InMemoryKnowledgeRepository()
     extractor = FakeExtractor(_draft)
@@ -512,7 +514,7 @@ async def test_update_one_handles_knowledge_extraction_error() -> None:
     async def mock_extract(*args, **kwargs):
         raise KnowledgeExtractionError("LLM output unparseable")
 
-    extractor.extract = mock_extract
+    monkeypatch.setattr(extractor, "extract", mock_extract)
     service = KnowledgeUpdateService(repository, extractor)
     document = _document()
 
@@ -524,7 +526,7 @@ async def test_update_one_handles_knowledge_extraction_error() -> None:
 
 
 @pytest.mark.asyncio
-async def test_update_one_handles_openai_error() -> None:
+async def test_update_one_handles_openai_error(monkeypatch: pytest.MonkeyPatch) -> None:
     """提取阶段抛出 OpenAI API 错误时应返回 NEEDS_REVIEW + KNOWLEDGE_UPDATE_LLM_ERROR。"""
     repository = InMemoryKnowledgeRepository()
     extractor = FakeExtractor(_draft)
@@ -532,7 +534,7 @@ async def test_update_one_handles_openai_error() -> None:
     async def mock_extract(*args, **kwargs):
         raise OpenAIError("OpenAI Rate limit exceeded")
 
-    extractor.extract = mock_extract
+    monkeypatch.setattr(extractor, "extract", mock_extract)
     service = KnowledgeUpdateService(repository, extractor)
     document = _document()
 
@@ -544,7 +546,7 @@ async def test_update_one_handles_openai_error() -> None:
 
 
 @pytest.mark.asyncio
-async def test_update_one_handles_pymongo_error() -> None:
+async def test_update_one_handles_pymongo_error(monkeypatch: pytest.MonkeyPatch) -> None:
     """存储阶段抛出 PyMongoError 时应返回 NEEDS_REVIEW + KNOWLEDGE_UPDATE_MONGO_ERROR。"""
     repository = InMemoryKnowledgeRepository()
     extractor = FakeExtractor(_draft)
@@ -552,7 +554,8 @@ async def test_update_one_handles_pymongo_error() -> None:
 
     async def mock_list(*args, **kwargs):
         raise PyMongoError("MongoDB connection timeout")
-    repository.list_active_artifacts = mock_list
+
+    monkeypatch.setattr(repository, "list_active_artifacts", mock_list)
 
     document = _document()
     result = await service.update_knowledge((document,))
@@ -581,13 +584,17 @@ async def test_update_one_handles_validation_error() -> None:
 
 
 @pytest.mark.asyncio
-async def test_update_one_handles_planner_error() -> None:
+async def test_update_one_handles_planner_error(monkeypatch: pytest.MonkeyPatch) -> None:
     """resolve/planner 阶段抛出 ValueError 时应返回 NEEDS_REVIEW + KNOWLEDGE_UPDATE_PLANNER_ERROR。"""
     repository = InMemoryKnowledgeRepository()
     extractor = FakeExtractor(_draft)
     service = KnowledgeUpdateService(repository, extractor)
 
-    service._merge_planner.resolve = MagicMock(side_effect=ValueError("Pydantic planner resolution failed"))
+    monkeypatch.setattr(
+        service._merge_planner,
+        "resolve",
+        MagicMock(side_effect=ValueError("Pydantic planner resolution failed")),
+    )
 
     document = _document()
     result = await service.update_knowledge((document,))
@@ -598,13 +605,17 @@ async def test_update_one_handles_planner_error() -> None:
 
 
 @pytest.mark.asyncio
-async def test_update_one_does_not_swallow_unexpected_errors() -> None:
+async def test_update_one_does_not_swallow_unexpected_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """如果是真正的代码 bug (如 KeyError/IndexError/RuntimeError)，不应该吞异常，应该 logger.exception 并向上抛出。"""
     repository = InMemoryKnowledgeRepository()
     extractor = FakeExtractor(_draft)
     service = KnowledgeUpdateService(repository, extractor)
 
-    service._merge_planner.resolve = MagicMock(side_effect=KeyError("Uncovered index bug"))
+    monkeypatch.setattr(
+        service._merge_planner, "resolve", MagicMock(side_effect=KeyError("Uncovered index bug"))
+    )
 
     document = _document()
     with pytest.raises(KeyError):
@@ -631,7 +642,9 @@ async def test_cross_namespace_evidence_validation() -> None:
 
     assert result_mismatch.status == UpdateStatus.FAILED
     assert result_mismatch.documents_failed == 1
-    assert any(issue.code == "EVIDENCE_NAMESPACE_MISMATCH" for issue in result_mismatch.validation.issues)
+    assert any(
+        issue.code == "EVIDENCE_NAMESPACE_MISMATCH" for issue in result_mismatch.validation.issues
+    )
 
     # 2. 空 namespace 自动补全通过
     def draft_empty(doc: KnowledgeDocumentInput) -> ArtifactDraft:
@@ -648,7 +661,61 @@ async def test_cross_namespace_evidence_validation() -> None:
     assert result_empty.status == UpdateStatus.COMPLETED
     assert result_empty.documents_created == 1
     # 验证数据库中保存的值已被补全
-    artifacts = await repository.list_active_artifacts(document.wiki_id, document.namespace, document.version)
+    artifacts = await repository.list_active_artifacts(
+        document.wiki_id, document.namespace, document.version
+    )
     assert len(artifacts) == 1
     stored_evidence = artifacts[0].draft.claims[0].evidence[0]
     assert stored_evidence.namespace == document.namespace
+
+
+async def test_conflict_preserves_staging_and_does_not_index(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import AsyncMock
+
+    from src.dao.mongo.exceptions import DAOConcurrentUpdateError
+
+    repo = InMemoryKnowledgeRepository()
+    monkeypatch.setattr(repo, "publish", AsyncMock(side_effect=DAOConcurrentUpdateError("changed")))
+    result = await KnowledgeUpdateService(repo, FakeExtractor(_draft)).update_knowledge(
+        (_document(),)
+    )
+    assert result.status == UpdateStatus.FAILED
+    assert result.validation.issues[0].code == "KNOWLEDGE_UPDATE_CONFLICT"
+    assert not result.vector_index_updated
+    assert [entry.state for entry in repo._staging.values()] == ["staged"]
+
+
+async def test_publish_retries_same_staging_on_io(monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.dao.mongo.exceptions import DAOUnavailableError
+
+    repo = InMemoryKnowledgeRepository()
+    publish = repo.publish
+    attempts: list[str] = []
+
+    async def flaky(staging_id: str) -> tuple[ArtifactRevision, ...]:
+        attempts.append(staging_id)
+        if len(attempts) == 1:
+            raise DAOUnavailableError("offline")
+        return await publish(staging_id)
+
+    monkeypatch.setattr(repo, "publish", flaky)
+    result = await KnowledgeUpdateService(repo, FakeExtractor(_draft)).update_knowledge(
+        (_document(),)
+    )
+    assert result.status == UpdateStatus.COMPLETED
+    assert len(attempts) == 2 and attempts[0] == attempts[1]
+
+
+async def test_index_error_payload_reports_partial() -> None:
+    from unittest.mock import AsyncMock
+
+    index = AsyncMock()
+    index.upsert.return_value = {"ok": 0, "errors": [("id", "failed")]}
+    result = await KnowledgeUpdateService(
+        InMemoryKnowledgeRepository(), FakeExtractor(_draft), index_writer=index
+    ).update_knowledge((_document(),))
+    assert result.status == UpdateStatus.PARTIAL
+    assert not result.vector_index_updated
+    assert "rebuild_knowledge_indexes" in result.next_actions

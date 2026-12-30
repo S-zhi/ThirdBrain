@@ -58,10 +58,9 @@ def test_ingest_yaml_directory_indexes_all_files_as_one_batch(
     )
     captured: dict[str, Any] = {}
 
-    def fake_insert(records, collection, profile):
+    def fake_insert(records, collection):
         captured["chunk_ids"] = [record.chunk_id for record in records]
         captured["collection"] = collection
-        captured["profile"] = profile
         return {"ok": len(records), "errors": []}
 
     monkeypatch.setattr(ingest, "insert_vector_documents", fake_insert)

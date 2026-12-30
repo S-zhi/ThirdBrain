@@ -193,3 +193,50 @@ async def test_batch_keeps_order_ids_and_failure_isolation() -> None:
     assert results[0].result is not None
     assert results[1].error is not None
     assert [record.batch_id for record in writer.records] == ["batch-1", "batch-1"]
+
+
+@pytest.mark.parametrize(
+    "dirty",
+    [{"name": " "}, {"namespace": "other"}, {"version": None}, {"ingested_at": "yesterday"}],
+)
+async def test_bad_hit_does_not_poison_snapshot_or_heatmap(dirty: dict[str, object]) -> None:
+    from unittest.mock import AsyncMock, MagicMock
+
+    retriever = MagicMock()
+    retriever.query_name.return_value = [
+        SearchResult("bad", 0, _fields() | dirty),
+        SearchResult("valid", 0, _fields()),
+    ]
+    counter = MagicMock()
+    counter.record_hits = AsyncMock(return_value=1)
+    writer = FakeRecordWriter()
+    service = AgentQueryService(retriever, writer, collection_name="docs", heatmap_counter=counter)
+    result = await service.query_once(_command(), request_id="req")
+    await service.drain_heatmap_tasks()
+    assert result.total == writer.records[0].total == 1
+    counter.record_hits.assert_awaited_once_with("docs", [_fields()["api_id"]])
+    assert not service._heatmap_tasks
+
+
+async def test_shutdown_cancels_stuck_heatmap() -> None:
+    import asyncio
+    from unittest.mock import MagicMock
+
+    started = asyncio.Event()
+
+    async def blocked(*args: object) -> int:
+        started.set()
+        await asyncio.Event().wait()
+        return 0
+
+    counter = MagicMock()
+    counter.record_hits = blocked
+    service = AgentQueryService(
+        FakeRetriever(), FakeRecordWriter(), collection_name="docs", heatmap_counter=counter
+    )
+    await service.query_once(_command(), request_id="req")
+    await asyncio.wait_for(started.wait(), timeout=1)
+    (task,) = service._heatmap_tasks
+    await service.drain_heatmap_tasks(timeout=0)
+    assert task.cancelled()
+    assert not service._heatmap_tasks

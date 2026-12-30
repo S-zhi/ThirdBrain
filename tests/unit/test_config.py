@@ -1,5 +1,6 @@
 """config.py 单元测试。"""
-import os
+
+from dataclasses import FrozenInstanceError
 
 import pytest
 
@@ -58,5 +59,5 @@ class TestDashScopeAPIKey:
 class TestFrozenDataclass:
     def test_config_is_frozen(self, isolated_config):
         c = cfg.get_config(isolated_config)
-        with pytest.raises(Exception):  # FrozenInstanceError
+        with pytest.raises(FrozenInstanceError):
             c.embedder.type = "bailian"  # type: ignore

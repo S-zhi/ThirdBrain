@@ -11,6 +11,7 @@ from uuid import uuid4
 from openai import OpenAIError
 from pymongo.errors import PyMongoError
 
+from src.dao.mongo.exceptions import DAOConcurrentUpdateError, DAOUnavailableError
 from src.knowledge.contracts import KnowledgeExtractor, KnowledgeIndexWriter, KnowledgeRepository
 from src.knowledge.merge import ConservativeMergePlanner, MergeResolution
 from src.knowledge.models import (
@@ -114,7 +115,11 @@ class KnowledgeUpdateService:
             and self._index_writer is not None
         ):
             try:
-                await self._index_writer.upsert(tuple(published_for_index))
+                result = await self._index_writer.upsert(tuple(published_for_index))
+                if result and (
+                    result.get("errors") or result.get("ok") != len(published_for_index)
+                ):
+                    raise RuntimeError("派生索引写入不完整")
             except Exception as error:
                 logger.warning(
                     "knowledge.update.index_upsert_failed: %s",
@@ -267,11 +272,20 @@ class KnowledgeUpdateService:
             phase = "stage"
             staging_id = await self._repository.stage(operation_id, source_revision, revisions)
             phase = "publish"
-            try:
-                published = await self._repository.publish(staging_id)
-            except Exception:
-                await self._repository.abandon(staging_id, "publish failed")
-                raise
+            for attempt in range(3):
+                try:
+                    published = await self._repository.publish(staging_id)
+                    break
+                except DAOConcurrentUpdateError:
+                    # 旧快照重放不能修复冲突，调用方需从新快照重新规划。
+                    raise
+                except DAOUnavailableError, PyMongoError:
+                    if attempt == 2:
+                        raise
+                    await asyncio.sleep(0.05 * (2**attempt))
+                except Exception:
+                    await self._repository.abandon(staging_id, "publish failed")
+                    raise
             changes = tuple(
                 ArtifactChange(
                     artifact_id=resolution.artifact_id,
@@ -293,11 +307,33 @@ class KnowledgeUpdateService:
             )
         except asyncio.CancelledError:
             raise
-        except (KnowledgeExtractionError, OpenAIError, PyMongoError, ValueError, TypeError) as error:
+        except (DAOConcurrentUpdateError, DAOUnavailableError, PyMongoError) as error:
+            conflict = isinstance(error, DAOConcurrentUpdateError)
+            return (
+                DocumentUpdateOutcome(
+                    document_id=document.document_id,
+                    rag_collection_id=document.rag_collection_id,
+                    action=ChangeAction.NEEDS_REVIEW,
+                    validation=ValidationSummary(
+                        passed=False,
+                        issues=(
+                            ValidationIssue(
+                                code="KNOWLEDGE_UPDATE_CONFLICT"
+                                if conflict
+                                else "KNOWLEDGE_UPDATE_MONGO_ERROR",
+                                message="发布冲突，请基于最新目录重试"
+                                if conflict
+                                else f"{type(error).__name__} 存储暂不可用，请重试",
+                                document_id=document.document_id,
+                            ),
+                        ),
+                    ),
+                ),
+                (),
+            )
+        except (KnowledgeExtractionError, OpenAIError, ValueError, TypeError) as error:
             if isinstance(error, (KnowledgeExtractionError, OpenAIError)):
                 code = "KNOWLEDGE_UPDATE_LLM_ERROR"
-            elif isinstance(error, PyMongoError):
-                code = "KNOWLEDGE_UPDATE_MONGO_ERROR"
             elif isinstance(error, (ValueError, TypeError)):
                 if phase in ("resolve", "revisions"):
                     code = "KNOWLEDGE_UPDATE_PLANNER_ERROR"
@@ -331,7 +367,9 @@ class KnowledgeUpdateService:
                 (),
             )
         except Exception:
-            logger.exception("knowledge.update.unexpected_error document_id=%s", document.document_id)
+            logger.exception(
+                "knowledge.update.unexpected_error document_id=%s", document.document_id
+            )
             raise
 
     @staticmethod

@@ -1,24 +1,22 @@
 """doc.py：from_orm + 字段提取规则。"""
+
 from dataclasses import dataclass, field
-from typing import Optional
 
 import pytest
 
-import config as cfg
 from src.dao.emb.doc import (
-    ApiDocumentLike,
     extract_api_name,
     extract_signature,
     extract_version_from_namespace,
     extract_version_support,
     from_orm,
 )
-from src.dao.emb.exceptions import DocBuildError
 
 
 @dataclass
 class FakeORM:
     """满足 ApiDocumentLike 形状的最小实现。"""
+
     chunk_id: str = ""
     name: str = ""
     namespace: str = ""

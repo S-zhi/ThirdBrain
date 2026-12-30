@@ -2,7 +2,7 @@
 
 [English](./README.en.md) | 简体中文
 
-[![Python](https://img.shields.io/badge/Python-3.14%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![Python](https://img.shields.io/badge/Python-3.14-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![uv](https://img.shields.io/badge/package%20manager-uv-6B4FBB)](https://docs.astral.sh/uv/)
 [![Zvec](https://img.shields.io/badge/vector%20store-Zvec-1677FF)](https://github.com/alibaba/zvec)
@@ -16,6 +16,20 @@
 - 文档构建与同步：从白名单来源提取 Markdown，转换为 Profile YAML，再写入 Zvec；支持 dry-run、增量同步和恢复。
 - 关系图与 Benchmark：维护 Knowledge 关系边，并提供 Knowledge 回归 case 与 CANN Judge 公开题库同步器。
 
+## v1 快速开始与验证
+
+在仓库根目录使用 [uv](https://docs.astral.sh/uv/) 和 Python 3.14。平台需有对应的 Zvec wheel，首次安装需要联网或已有依赖缓存。
+
+```bash
+uv sync --locked
+uv run python -m src.cli.demo --check
+uv run python -m src.cli.demo
+```
+
+检查命令应输出 `PASS health web auth ingest name batch semantic scope retrieval`。最后一条命令在本机启动[查询页](http://127.0.0.1:8000/web/)。填入终端打印的临时密钥，若已设置 `KNOWLEDGE_API_KEY` 则使用已有密钥。查询 `CreateTensor`，范围 `org.example.tensor.v1` / `v1` 应显示签名，版本改为 `v2` 应无结果。可用 `--port 8080` 换端口。
+
+演示将[虚构 API](examples/demo.yaml) 写入临时 Zvec 集合，使用确定性词项散列，内存仅保留最近 100 条查询快照。无需外部密钥、模型下载、MongoDB 或 Redis。Ctrl+C 停止后数据清除。覆盖范围和限制见 [v1 交付说明](docs/V1_DELIVERY.md)。
+
 ## 30 秒了解
 
 ```mermaid
@@ -23,7 +37,7 @@ flowchart LR
     A[官方文档 / YAML] --> B[同步与结构化构建]
     B --> C[(MongoDB 真源)]
     B --> D[(Zvec 派生索引)]
-    C --> E[精确名称检索]
+    D --> E[精确名称检索]
     D --> F[Dense + Sparse 语义检索]
     E --> G[FastAPI Gateway]
     F --> G
@@ -63,7 +77,7 @@ flowchart LR
 
 | 项目 | 当前实现 |
 |---|---|
-| Python | `>=3.14` |
+| Python | `3.14.x` |
 | 包管理 | [uv](https://docs.astral.sh/uv/) |
 | Web 服务 | FastAPI + Uvicorn |
 | 事实存储 | MongoDB 8.x 或 MongoDB Atlas |
@@ -72,87 +86,32 @@ flowchart LR
 | Embedding 离线路径 | `sentence-transformers/all-MiniLM-L6-v2`，384 维 |
 | 文档转换 | Python 规则解析 + 可选 OpenAI 兼容 LLM / DashScope 流程 |
 
-## 快速开始
+## 持久化网关
 
-下面的步骤启动完整的 API 文档查询服务。完整说明和排障见[快速开始](docs/quick-start.md)。
-
-### 1. 安装依赖
+先停止演示。启动本地 MongoDB 8 或替换连接地址。开发库可用 `docker run -d --name thirdbrain-mongo -p 127.0.0.1:27017:27017 mongo:8.0`。以下 Bash 命令会向当前集合写入样例并产生向量 API 用量，建议使用全新工作目录和开发库。
 
 ```bash
-uv sync
+export RAG_MONGO_URI=mongodb://127.0.0.1:27017
+export REDIS_ENABLED=false
+read -rsp 'KNOWLEDGE_API_KEY ' KNOWLEDGE_API_KEY
+export KNOWLEDGE_API_KEY
+read -rsp 'DASHSCOPE_API_KEY ' DASHSCOPE_API_KEY
+export DASHSCOPE_API_KEY
+uv run python -m src.script.ingest examples/demo.yaml --collection ascendc_api --dry-run
+uv run python -m src.script.ingest examples/demo.yaml --collection ascendc_api
+uv run uvicorn src.main:app --host 127.0.0.1 --port 8000
 ```
 
-### 2. 配置环境
+在另一终端导出相同的服务密钥，或在启动前统一注入两个终端。查询应返回一条文档。以下请求也可使用演示服务和对应密钥。
 
 ```bash
-cp .env.example .env
+curl -fsS http://127.0.0.1:8000/health
+curl -fsS http://127.0.0.1:8000/api/v1/agent/query/once \
+  -H "X-API-Key: $KNOWLEDGE_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"query":"CreateTensor","query_type":"name","filters":{"namespace":"org.example.tensor.v1","version":"v1"}}'
 ```
 
-至少配置 DashScope 和 MongoDB：
-
-```ini
-DASHSCOPE_API_KEY=你的百炼APIKey
-RAG_MONGO_URI=mongodb://127.0.0.1:27017
-RAG_MONGO_DATABASE=rag_cold_api
-RAG_MONGO_INIT_MODE=auto
-```
-
-`.env` 已被 Git 忽略。执行服务、摄取或语义查询前，把变量加载到当前终端：
-
-```bash
-set -a
-source .env
-set +a
-```
-
-不要把 API Key 写入 `config.yaml`。
-
-### 3. 启动 MongoDB
-
-开发环境可直接使用 Docker：
-
-```bash
-docker run -d \
-  --name rag-mongodb \
-  -p 27017:27017 \
-  -v rag-mongodb-data:/data/db \
-  mongo:8.0
-```
-
-### 4. 启动 FastAPI
-
-```bash
-uv run uvicorn src.main:app --reload
-```
-
-启动后可访问：
-
-- Swagger UI：<http://127.0.0.1:8000/docs>
-- OpenAPI JSON：<http://127.0.0.1:8000/openapi.json>
-- Web 静态资源（若启用）：<http://127.0.0.1:8000/web>
-
-服务启动时会初始化 MongoDB Collection 和索引。MongoDB 不可用时，应用可以进入降级状态，但依赖真实存储的查询接口会返回 `503`。
-
-### 5. 查询 API 文档
-
-按名称精确查询：
-
-```bash
-curl -sS -X POST 'http://127.0.0.1:8000/api/v1/agent/query/once' \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "query": "ListTensorDesc",
-    "query_type": "name",
-    "top_k": 5,
-    "filters": {
-      "namespace": "com.huawei.cann.ascendc.op.910beta3",
-      "version": "910beta3",
-      "language": "cpp"
-    }
-  }'
-```
-
-自然语言语义查询只需将 `query_type` 改为 `semantic`；此路径会调用配置的 Embedding provider，并可能产生 API 用量。`namespace` 和 `version` 是必填过滤条件。
+`/health` 返回 HTTP 200 表示进程存活，需检查 `status` 及初始化标志判断降级。服务端未配置密钥时，受保护接口返回 503。配置后请求缺少或带错密钥返回 401。此密钥也有管理写权限，请限制在可信网络并使用 TLS。接口见 [OpenAPI](http://127.0.0.1:8000/docs)。
 
 ## 配置说明
 
@@ -172,7 +131,7 @@ zvec:
   default_collection: ascendc_api
 ```
 
-切换到离线 Embedding 时，将 `embedder.type` 改为 `local`；首次运行可能需要下载本地模型。
+MiniLM 需将 `embedder.type` 改为 `local`，运行 `uv sync --locked --extra local`，摄取和启动均使用 `uv run --extra local`。离线前需缓存模型，切换维度需使用新集合。
 
 ### 重要环境变量
 
@@ -180,7 +139,7 @@ zvec:
 |---|---|
 | `DASHSCOPE_API_KEY` | Bailian Embedding；默认语义查询和 YAML 摄取需要 |
 | `RAG_MONGO_*` | MongoDB URI、数据库、Collection、连接池和初始化模式；完整列表见 `.env.example` |
-| `KNOWLEDGE_API_KEY` | Knowledge 和 Graph 路由的 Bearer / `X-API-Key` 鉴权 |
+| `KNOWLEDGE_API_KEY` | 所有 `/api/v1/*` 路由统一使用 Bearer 或 `X-API-Key` |
 | `KNOWLEDGE_LLM_API_KEY` / `OPENAI_API_KEY` | 启用 Knowledge 更新写入；二者按前者优先使用 |
 | `KNOWLEDGE_LLM_BASE_URL` / `OPENAI_BASE_URL` | 可选的 OpenAI 兼容 provider 地址 |
 | `KNOWLEDGE_LLM_MODEL` / `OPENAI_MODEL` | 可选的 Knowledge 模型名，默认 `gpt-4o-mini` |
@@ -196,17 +155,20 @@ zvec:
 
 | 路由 | 作用 | 鉴权 |
 |---|---|---|
-| `POST /api/v1/agent/query/once` | 单次 API 文档查询 | 当前路由未内置服务密钥，建议放在受控网络或上游网关后 |
-| `POST /api/v1/agent/query/batch` | 批量 API 文档查询 | 同上 |
+| `GET /health` | 初始化状态 | 公开 |
+| `POST /api/v1/retrieval/query` | Wiki → RAG | `KNOWLEDGE_API_KEY` |
+| `GET /api/v1/heatmap/data`, `GET /api/v1/heatmap/collections` | Redis 命中统计 | `KNOWLEDGE_API_KEY` |
+| `POST /api/v1/agent/query/once` | 单次 API 文档查询 | `KNOWLEDGE_API_KEY` |
+| `POST /api/v1/agent/query/batch` | 批量 API 文档查询 | `KNOWLEDGE_API_KEY` |
 | `POST /api/v1/knowledge/query` | 查询已发布 Knowledge Artifact | `KNOWLEDGE_API_KEY` |
 | `POST /api/v1/knowledge/update` | LLM 提取、证据校验、发布 Knowledge | `KNOWLEDGE_API_KEY` + LLM key |
 | `GET /api/v1/graph/edges` | 查询指定 Scope 的关系边 | `KNOWLEDGE_API_KEY` |
 | `POST /api/v1/graph/link/confirm` | 确认或拒绝关系链接 | `KNOWLEDGE_API_KEY` |
-| `POST /api/v1/admin/rag-construction/markdown/extract` | 从来源 Adapter 提取 Markdown | 部署时请加外部鉴权 |
-| `POST /api/v1/admin/rag-construction/yaml/convert` | Markdown → Profile YAML | 部署时请加外部鉴权 |
-| `POST /api/v1/admin/rag-construction/zvec/index` | 校验 YAML 并写入 Zvec | 部署时请加外部鉴权 |
-| `POST /api/v1/admin/rag-construction/pipeline/run` | 提取 → 转换 → 写入的完整流程 | 部署时请加外部鉴权 |
-| `POST /api/v1/admin/yaml-imports/batch` | 批量导入 YAML 到 MongoDB | 部署时请加外部鉴权 |
+| `POST /api/v1/admin/rag-construction/markdown/extract` | 从来源 Adapter 提取 Markdown | `KNOWLEDGE_API_KEY` |
+| `POST /api/v1/admin/rag-construction/yaml/convert` | Markdown → Profile YAML | `KNOWLEDGE_API_KEY` |
+| `POST /api/v1/admin/rag-construction/zvec/index` | 校验 YAML 并写入 Zvec | `KNOWLEDGE_API_KEY` |
+| `POST /api/v1/admin/rag-construction/pipeline/run` | 提取 → 转换 → 写入的完整流程 | `KNOWLEDGE_API_KEY` |
+| `POST /api/v1/admin/yaml-imports/batch` | 批量导入 YAML 到 MongoDB | `KNOWLEDGE_API_KEY` |
 
 Knowledge 查询的请求契约、预算和安全边界见 [docs/knowledge-query.md](docs/knowledge-query.md)。Knowledge 写入不接受 Markdown 路径；调用方需先构造带稳定 `SourcePart` 的 `KnowledgeDocumentInput`。
 
@@ -215,12 +177,12 @@ Knowledge 查询的请求契约、预算和安全边界见 [docs/knowledge-query
 ### YAML → Zvec
 
 ```bash
-uv run python src/script/ingest.py \
-  ingest/output/Sub/SIMD_API/其他数据类型/ListTensorDesc.yaml \
+uv run python -m src.script.ingest \
+  examples/demo.yaml \
   --dry-run
 
-uv run python src/script/ingest.py \
-  ingest/output/Sub/SIMD_API/其他数据类型/ListTensorDesc.yaml \
+uv run python -m src.script.ingest \
+  examples/demo.yaml \
   --collection ascendc_api
 ```
 
@@ -333,6 +295,7 @@ uv run pytest tests/benchmark
 # 代码检查与格式化
 uv run ruff check .
 uv run ruff format --check .
+uv run mypy .
 ```
 
 只运行百炼在线测试时：
@@ -342,7 +305,7 @@ RUN_BAILIAN_LIVE=1 DASHSCOPE_API_KEY=你的Key \
   uv run pytest tests/integration/test_bailian_live.py
 ```
 
-端到端本地 Embedding 冒烟测试见 `tests/manual/smoke_e2e.py`；它会使用临时 Zvec 目录，避免修改默认集合。公共 API 的严格类型检查可在开发环境额外安装 `mypy` 后执行，当前 `pyproject.toml` 未将其列入 dev 依赖。
+在独立测试服务上用 `RUN_MONGO_LIVE=1 RUN_REDIS_LIVE=1 uv run pytest tests` 验证存储，事务回滚用例需要副本集。
 
 ## 当前边界
 
@@ -350,12 +313,10 @@ RUN_BAILIAN_LIVE=1 DASHSCOPE_API_KEY=你的Key \
 - Knowledge 输入层不负责解析 Markdown 文件路径；上游需要生成稳定、有序的 `SourcePart`。
 - Zvec 是派生索引，不是真源；索引损坏时应从 MongoDB 正式 Catalog 重建。
 - `data/`、抓取结果、模型缓存和本地密钥不应提交到仓库。
-- 生产暴露 API 前，应为当前未内置服务密钥的管理路由增加上游鉴权、网络隔离和限流。
+- 管理接口需在上游增加角色授权、网络隔离和限流。
 
 ## 贡献与安全
 
 提交前建议至少执行 `uv run ruff check .` 和相关测试。新检索策略应同时增加单元测试和 Benchmark case，并保持 `namespace`、`version` 的官方大小写和点分隔形式。
 
 仓库当前未提供正式 `SECURITY.md` 或安全披露邮箱；安全漏洞请勿提交公开 Issue，正式披露渠道需要补充。仓库当前也未包含根目录 `LICENSE` 文件，许可信息以 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 为准，项目自身许可证需要补充。
-
-当前包版本：`0.1.0`。版本发布与变更日志流程需要补充。

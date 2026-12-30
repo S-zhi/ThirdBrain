@@ -244,3 +244,29 @@ async def test_update_scheduler_builds_traceable_source_document() -> None:
     assert document.namespace == "AscendC.API.910beta3"
     assert document.version == "910beta3"
     assert document.parts[0].content.startswith("# DataStoreBarrier")
+
+
+async def test_reader_rejects_other_collection_before_embedding() -> None:
+    from unittest.mock import Mock
+
+    from src.retrieve.pipeline import RagSourceReader
+
+    factory = Mock()
+    result = await RagSourceReader("another", embedder_factory=factory).search(
+        "Barrier", _options(), limit=5
+    )
+    assert not result.hits and result.warnings == ("RAG_COLLECTION_OUT_OF_SCOPE",)
+    factory.assert_not_called()
+
+
+async def test_reader_converts_missing_provider_to_source_error() -> None:
+    from unittest.mock import Mock
+
+    import pytest
+
+    from src.retrieve.pipeline import RagSourceReader, SourceReaderError
+
+    reader = RagSourceReader("rag:test", embedder_factory=Mock(side_effect=ValueError("secret")))
+    with pytest.raises(SourceReaderError) as caught:
+        await reader.search("Barrier", _options(), limit=5)
+    assert "secret" not in str(caught.value)

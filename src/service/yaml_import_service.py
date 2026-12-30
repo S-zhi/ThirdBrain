@@ -233,12 +233,8 @@ class YamlImportService:
     ) -> BatchYamlImportResult:
         """按请求顺序批量导入，并将每个文件的失败限制在单项内。"""
         results = tuple([await self._import_one(command) for command in commands])
-        failed_count = sum(
-            result.status == YamlImportItemStatus.FAILED for result in results
-        )
-        duplicate_count = sum(
-            result.status == YamlImportItemStatus.DUPLICATE for result in results
-        )
+        failed_count = sum(result.status == YamlImportItemStatus.FAILED for result in results)
+        duplicate_count = sum(result.status == YamlImportItemStatus.DUPLICATE for result in results)
         succeeded_count = len(results) - failed_count
         if failed_count == 0:
             status = YamlImportBatchStatus.SUCCEEDED

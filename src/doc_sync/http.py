@@ -100,7 +100,7 @@ class HttpFetchClient:
                             0.0,
                             (retry_at - datetime.now(retry_at.tzinfo or UTC)).total_seconds(),
                         )
-                    except (TypeError, ValueError):
+                    except TypeError, ValueError:
                         pass
         retry = self._config.retry
         base = min(
@@ -129,7 +129,7 @@ class HttpFetchClient:
                     parser.parse(body.decode("utf-8", errors="replace").splitlines())
             finally:
                 await response.aclose()
-        except (FetchError, httpx.HTTPError):
+        except FetchError, httpx.HTTPError:
             parser = None
         self._robots_cache[origin] = parser
         return parser

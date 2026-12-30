@@ -148,7 +148,7 @@ class LIGUpdateRecordDAO:
         """通过 :class:`MongoDatabase` 注入 Collection，避免 DAO 自建 Client。"""
         self._mongo = mongo
 
-    def _coll(self):
+    def _coll(self) -> Any:
         """返回 :attr:`MongoDatabase.record_collection` 的视图。"""
         return self._mongo.record_collection()
 
@@ -413,7 +413,7 @@ class LIGUpdateRecordDAO:
             if existing is None:
                 raise DAONotFoundError(f"record not found: {record_id}")
             raise DAOConcurrentUpdateError(
-                f"record {record_id} status expected {expected_status.value}, "
+                f"record {record_id} status expected {expected_status}, "
                 f"actual {existing.status.value}"
             )
         fetched = await self.get(record_id, session=session)
@@ -463,4 +463,4 @@ class LIGUpdateRecordDAO:
             matched=result.matched_count,
             modified=result.deleted_count,
         )
-        return result.deleted_count > 0
+        return bool(result.deleted_count > 0)

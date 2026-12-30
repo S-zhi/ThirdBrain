@@ -23,13 +23,14 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-os.environ.setdefault("RAG_MONGO_URI", "mongodb://127.0.0.1:27017")
+pytestmark = pytest.mark.skipif(
+    os.getenv("RUN_MONGO_LIVE") != "1", reason="设置 RUN_MONGO_LIVE=1 连接测试库"
+)
 
 from src.dao.mongo import (
     DAOAlreadyExistsError,
     DAOConcurrentUpdateError,
     DAONotFoundError,
-    DAOUnavailableError,
     DAOValidationError,
     HealthStatus,
     LifecycleState,
@@ -56,7 +57,7 @@ from src.dao.mongo import (
 
 def _make_settings(db_name: str) -> MongoSettings:
     return MongoSettings(
-        uri="mongodb://127.0.0.1:27017",
+        uri=os.getenv("RAG_MONGO_URI", "mongodb://127.0.0.1:27017"),
         database=db_name,
         record_collection="lig_update_records",
         state_collection="lig_text_states",
@@ -721,8 +722,6 @@ async def test_settings_uri_not_logged(caplog):
     full_text = caplog.text
     assert "s3cr3t" not in full_text, f"password leaked in log: {full_text[:500]}"
     assert "user:" not in full_text, f"credentials leaked in log: {full_text[:500]}"
-
-
 
 
 @pytest.mark.asyncio

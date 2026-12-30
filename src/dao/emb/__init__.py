@@ -181,6 +181,7 @@ __all__ = [
 # 工具：阻塞等索引构建完成
 # ---------------------------------------------------------------------------
 
+
 def wait_for_index_ready(coll: zvec.Collection, timeout: float = 300.0) -> bool:
     """阻塞等待 coll 的所有 vector 字段 ``index_completeness == 1.0``。
 
@@ -199,7 +200,7 @@ def wait_for_index_ready(coll: zvec.Collection, timeout: float = 300.0) -> bool:
     while time.time() - start < timeout:
         try:
             stats = coll.stats
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - C++ 绑定读取失败时按未就绪处理
             logger.warning("zvec.stats_unavailable error=%s", type(error).__name__)
             return False
         completeness = getattr(stats, "index_completeness", None) or {}

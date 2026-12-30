@@ -3,7 +3,7 @@
 from dataclasses import replace
 from pathlib import Path
 
-from config import load_config
+from config import MarkdownToYamlConfig, load_config
 from src.script.extract_docs import build_multimodal_user_content
 from src.script.markdown_yaml_v21 import (
     _is_collection_empty,
@@ -284,7 +284,7 @@ def test_multimodal_payload_contains_image_url_blocks() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _loaded_config_with_text_ai_only() -> object:
+def _loaded_config_with_text_ai_only() -> MarkdownToYamlConfig:
     """加载默认配置，但禁用图片理解，避免图片节点干扰文本 AI 路径。"""
     loaded = load_config().markdown_to_yaml
     return replace(

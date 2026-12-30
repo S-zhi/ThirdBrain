@@ -192,12 +192,12 @@ def build_recall_capsule(
     #    注意：这里用 _json_chars 而非 sum(len(x))，因为 wire 上是 JSON 形态。
     chars = _json_chars([entry.model_dump(mode="json") for entry in selected])
     usage = BudgetUsage(
-        selected=len(selected),            # 实际入选数
-        available=len(ranked),            # 候选总数（含被 item_limit 切掉的）
-        limit=spec.item_limit,             # 本档位 item 数硬上限
+        selected=len(selected),  # 实际入选数
+        available=len(ranked),  # 候选总数（含被 item_limit 切掉的）
+        limit=spec.item_limit,  # 本档位 item 数硬上限
         truncated=len(selected) < len(ranked),  # 是否有裁剪：True 表示发生过
-        estimated_chars=chars,             # 序列化后字符数
-        estimated_tokens=_tokens(chars),   # 偏保守的 token 估算
+        estimated_chars=chars,  # 序列化后字符数
+        estimated_tokens=_tokens(chars),  # 偏保守的 token 估算
     )
     # 8) 组装对外的 capsule。items 显式转 tuple，标记不可变，便于调用方缓存。
     capsule = RecallCapsule(

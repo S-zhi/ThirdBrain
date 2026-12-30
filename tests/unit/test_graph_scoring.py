@@ -228,7 +228,7 @@ class TestIndividualScorers:
         assert score_w_density(1) == 0.4
 
 
-def pytest_approx(value: float, *, rel: float = 1e-6) -> float:
+def pytest_approx(value: float, *, rel: float = 1e-6) -> object:
     """轻量级 approx 等价物，避免 pytest 依赖。"""
 
     class _Approx:

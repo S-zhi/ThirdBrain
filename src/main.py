@@ -6,7 +6,7 @@ import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
@@ -32,6 +32,7 @@ from src.knowledge import (
 )
 from src.knowledge.graph.storage import MongoRelationGraphStore
 from src.knowledge.mongo_repository import MongoKnowledgeRepository
+from src.knowledge.openai_extractor import OpenAICompatibleClient
 from src.knowledge.query_service import build_knowledge_query_service
 from src.retrieve import (
     KnowledgeUpdateServiceScheduler,
@@ -82,11 +83,8 @@ def _build_knowledge_update_service(
         # 延迟 import 和 client 构造，避免在 import 或无 provider 配置时读取密钥。
         from openai import AsyncOpenAI
 
-        client_kwargs: dict[str, str] = {"api_key": api_key}
-        if base_url is not None:
-            client_kwargs["base_url"] = base_url
-        client = AsyncOpenAI(**client_kwargs)
-        extractor = OpenAIKnowledgeExtractor(client, model=model)
+        client = AsyncOpenAI(api_key=api_key, base_url=base_url)
+        extractor = OpenAIKnowledgeExtractor(cast(OpenAICompatibleClient, client), model=model)
         return (
             KnowledgeUpdateService(repository, extractor, index_writer=index_writer),
             client,
@@ -100,17 +98,32 @@ def _build_knowledge_update_service(
         return None, None, "LLM provider initialization failed"
 
 
+def _clear_services(app: FastAPI) -> None:
+    for name in (
+        "mongo",
+        "agent_query_service",
+        "rag_construction_service",
+        "yaml_import_service",
+        "knowledge_repository",
+        "knowledge_index_writer",
+        "knowledge_graph_store",
+        "knowledge_query_service",
+        "knowledge_update_service",
+        "retrieval_pipeline_service",
+    ):
+        setattr(app.state, name, None)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """连接 MongoDB、装配查询与导入 Service，并在关闭时释放连接。
 
     依赖降级矩阵：
-    - Mongo 失败 → offline mock 模式，其他 service 也不装配。
+    - Mongo 失败 → 降级模式，其他 service 也不装配。
     - Redis 失败 → 仅热力图接口降级，Mongo 服务照常工作（独立 try 块）。
     """
     mongo = MongoDatabase()
     redis_db = RedisDatabase()
-    mongo_connected = False
     redis_connected = False
 
     # ---- Redis 独立初始化（Mongo 失败不影响热力图降级矩阵）----
@@ -122,7 +135,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.redis_db = redis_db
     app.state.heatmap_counter = heatmap_counter
 
-    # ---- Mongo 初始化（失败时进入 offline mock 模式）----
+    # ---- Mongo 初始化（失败时进入 降级模式）----
     try:
         await mongo.connect()
         await MongoBootstrap(mongo).ensure_schema()
@@ -166,28 +179,32 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             update_scheduler,
         )
         app.state.rag_construction_service = build_rag_construction_service()
-        mongo_connected = True
+        app.state.ready = True
     except Exception as error:  # noqa: BLE001 - 启动期允许无 mongo 模式。
-        app.state.mongo = None
-        logger.warning(
-            "mongo_connect_failed reason=%s (running in offline/mock mode)", type(error).__name__
-        )
+        app.state.ready = False
+        _clear_services(app)
+        logger.warning("gateway.startup_failed error_type=%s (degraded)", type(error).__name__)
 
     # ---- Warmup LocalEmbedder if configured ----
     cfg = get_config()
+    app.state.embedding_configured = bool(_first_non_empty_env(("DASHSCOPE_API_KEY",)))
     if cfg.embedder.type == "local":
+        app.state.embedding_configured = False
         try:
             import asyncio
+
             from src.dao.emb.embedder import build_embedder
+
             embedder = build_embedder()
             try:
                 await asyncio.to_thread(lambda: embedder.embed_dense("warmup", mode="query"))
+                app.state.embedding_configured = True
                 logger.info("LocalEmbedder warmup succeeded.")
-            except Exception as warmup_err:
+            except Exception as warmup_err:  # noqa: BLE001 - 预热失败不影响服务启动
                 logger.warning("LocalEmbedder warmup failed: %s", warmup_err)
             finally:
                 embedder.close()
-        except Exception as embedder_init_err:
+        except Exception as embedder_init_err:  # noqa: BLE001 - 可选模型未安装时降级
             logger.warning("LocalEmbedder build failed during warmup: %s", embedder_init_err)
 
     try:
@@ -201,16 +218,20 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     await close_result
             except Exception as error:  # noqa: BLE001 - 关闭期允许降级。
                 logger.warning("knowledge_update.llm_close_error type=%s", type(error).__name__)
-        if redis_connected:
-            await redis_db.close()
-        if mongo_connected:
-            await mongo.close()
+        app.state.ready = False
+        if app.state.agent_query_service is not None:
+            await app.state.agent_query_service.drain_heatmap_tasks()
+        await redis_db.close()
+        await mongo.close()
+        _clear_services(app)
+        app.state.heatmap_counter = None
+        app.state.knowledge_llm_client = None
 
 
 app = FastAPI(
     title="RAG With Cold API Documents",
     description="面向代码 Agent 的 API 文档查询服务。",
-    version="0.1.0",
+    version="1.0.0",
     lifespan=lifespan,
 )
 app.include_router(agent_data_router)
@@ -223,6 +244,23 @@ app.include_router(retrieval_router)
 app.include_router(yaml_import_router)
 app.include_router(rag_construction_router)
 
-web_dir = Path("web")
+
+@app.get("/health")
+async def health() -> dict[str, object]:
+    """只公开初始化能力，避免返回连接信息和密钥。"""
+    ready = getattr(app.state, "ready", False)
+    configured = bool(_first_non_empty_env(("KNOWLEDGE_API_KEY",)))
+    embedding = getattr(app.state, "embedding_configured", False)
+    return {
+        "status": "ok" if ready and configured and embedding else "degraded",
+        "mode": "production",
+        "mongo": ready,
+        "redis": getattr(app.state, "heatmap_counter", None) is not None,
+        "auth_configured": configured,
+        "embedding_configured": embedding,
+    }
+
+
+web_dir = Path(__file__).resolve().parents[1] / "web"
 if web_dir.exists():
-    app.mount("/web", StaticFiles(directory="web", html=True), name="web")
+    app.mount("/web", StaticFiles(directory=web_dir, html=True), name="web")

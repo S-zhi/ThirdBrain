@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import re
-from typing import Protocol
+from typing import Any, Protocol
 
 import zvec
 
@@ -37,6 +37,7 @@ from src.dao.emb.schema import (
 # 鸭子类型：ORM 文档的最小契约
 # ---------------------------------------------------------------------------
 
+
 class ApiDocumentLike(Protocol):
     """doc.py 只看这个接口。任何满足形状的对象都能传 :func:`from_orm`。
 
@@ -50,6 +51,7 @@ class ApiDocumentLike(Protocol):
     可选字段（带默认值）：``signature`` / ``deprecated`` / ``deprecation_note`` /
     ``ingested_at``。
     """
+
     chunk_id: str
     name: str
     namespace: str
@@ -61,7 +63,7 @@ class ApiDocumentLike(Protocol):
     returns: str
     examples: list[str]
     body_md: str
-    product_support: list[dict]
+    product_support: list[dict[str, Any]]
 
     # 可选字段（带默认值）
     signature: str
@@ -103,7 +105,7 @@ def extract_api_name(record: ApiDocumentLike) -> str:
     cfg = get_config()
     prefix = cfg.api_name.strip_pattern.format(name=record.name, namespace=record.namespace)
     if record.title.startswith(prefix):
-        return record.title[len(prefix):].strip()
+        return record.title[len(prefix) :].strip()
     # fallback: title 整个用
     return record.title.strip()
 
@@ -157,6 +159,7 @@ def extract_signature(record: ApiDocumentLike) -> str:
 # ---------------------------------------------------------------------------
 # 主函数
 # ---------------------------------------------------------------------------
+
 
 def from_orm(record: ApiDocumentLike) -> zvec.Doc:
     """ORM 记录 → :class:`zvec.Doc`（**不含向量**，由 indexer 调用 embedder 后填上）。

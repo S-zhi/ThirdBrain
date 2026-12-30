@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """fix_signatures.py — 兜底补全 YAML 中空的 function signature。
 
 策略：
@@ -23,7 +24,7 @@ import yaml
 # 从 markdown_yaml_v21 复用签名正则（保持一致）
 try:
     from src.script.markdown_yaml_v21 import SIGNATURE_PATTERN  # type: ignore
-except Exception:
+except ImportError:
     SIGNATURE_PATTERN = re.compile(
         r"(?m)^[ \t]*(?:template\s*<[^>]+>\s*)?"
         r"(?:[\w:<>,*&\[\]\s]+\s+)?[A-Za-z_]\w*\s*\([^;{}]*\)\s*;?[ \t]*$"
@@ -55,9 +56,8 @@ def extract_signatures_from_markdown(md_text: str, api_name: str) -> list[str]:
         joined = CONT_SPLIT.sub("", block)
         for sig_m in SIGNATURE_PATTERN.finditer(joined):
             sig = sig_m.group(0).strip()
-            if not api_name or api_name in sig:
-                if sig not in candidates:
-                    candidates.append(sig)
+            if (not api_name or api_name in sig) and sig not in candidates:
+                candidates.append(sig)
 
     lines = md_text.split("\n")
     i = 0
@@ -178,8 +178,8 @@ def main() -> int:
     ]
     for ln in lines:
         print(ln)
-    for e in errors[:30]:
-        print(f"  - {e}")
+    for message in errors[:30]:
+        print(f"  - {message}")
 
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text("\n".join(lines) + "\n", encoding="utf-8")

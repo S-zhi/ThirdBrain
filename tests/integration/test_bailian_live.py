@@ -44,8 +44,7 @@ API_KEY_SET = bool(os.getenv("DASHSCOPE_API_KEY"))
 pytestmark = pytest.mark.skipif(
     not (LIVE_ENABLED and API_KEY_SET),
     reason=(
-        "live test 需要 RUN_BAILIAN_LIVE=1 和 DASHSCOPE_API_KEY=<key>；"
-        "日常 pytest 不会跑到这里"
+        "live test 需要 RUN_BAILIAN_LIVE=1 和 DASHSCOPE_API_KEY=<key>；日常 pytest 不会跑到这里"
     ),
 )
 
@@ -54,14 +53,15 @@ pytestmark = pytest.mark.skipif(
 # 共享 fixture
 # ---------------------------------------------------------------------------
 
+
 @pytest.fixture
 def live_config():
     """读项目根 config.yaml，返回 cfg（BailianEmbedder 构造要用）。"""
     import config
+
     cfg = config.load_config("config.yaml")
     assert cfg.embedder.type == "bailian", (
-        f"config.yaml 里的 embedder.type={cfg.embedder.type!r}，"
-        f"live test 期望 'bailian'"
+        f"config.yaml 里的 embedder.type={cfg.embedder.type!r}，live test 期望 'bailian'"
     )
     return cfg
 
@@ -70,6 +70,7 @@ def live_config():
 def live_embedder(live_config):
     """按 config 构造 BailianEmbedder；测试结束自动 close。"""
     from src.dao.emb.embedder import BailianEmbedder
+
     emb = BailianEmbedder(
         model=live_config.embedder.bailian.model,
         dimension=live_config.embedder.bailian.dimension,
@@ -85,6 +86,7 @@ def live_embedder(live_config):
 # ---------------------------------------------------------------------------
 # 测试用例
 # ---------------------------------------------------------------------------
+
 
 class TestBailianLiveEmbedDense:
     """真发包测 embed_dense。"""
@@ -164,6 +166,7 @@ class TestBailianLiveBuildEmbedder:
 
     def test_factory_returns_bailian(self, live_config):
         from src.dao.emb.embedder import build_embedder
+
         emb = build_embedder()
         try:
             assert emb.__class__.__name__ == "BailianEmbedder"

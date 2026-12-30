@@ -67,10 +67,7 @@ def _check_data_image(uri: str) -> dict[str, Any]:
         )
         if content_type == "image/svg+xml":
             normalized = binary.lower()
-            displayable = (
-                b"<svg" in normalized[:1_024]
-                and b"</svg>" in normalized
-            )
+            displayable = b"<svg" in normalized[:1_024] and b"</svg>" in normalized
         return {
             "url": uri,
             "displayable": displayable,
@@ -79,7 +76,7 @@ def _check_data_image(uri: str) -> dict[str, Any]:
             "final_url": uri,
             "reason": None if displayable else "invalid_data_image",
         }
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         return {
             "url": uri,
             "displayable": False,
@@ -111,11 +108,14 @@ def check_image_url(url: str, timeout_seconds: float) -> dict[str, Any]:
         ),
     }
     try:
-        with httpx.Client(
-            follow_redirects=True,
-            timeout=timeout_seconds,
-            headers=headers,
-        ) as client, client.stream("GET", url) as response:
+        with (
+            httpx.Client(
+                follow_redirects=True,
+                timeout=timeout_seconds,
+                headers=headers,
+            ) as client,
+            client.stream("GET", url) as response,
+        ):
             prefix = _read_response_prefix(response)
             content_type = response.headers.get("content-type", "")
             displayable = response.is_success and _looks_like_image(content_type, prefix)
@@ -215,7 +215,7 @@ def count_image_markers(root: Path) -> tuple[int, int]:
             continue
         try:
             markdown = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+        except OSError, UnicodeDecodeError:
             continue
         raw_count += markdown.count("![")
         outside_code_count += mask_code_for_resource_scan(markdown).count("![")
@@ -238,11 +238,7 @@ def _select_failure_examples(
         selected.extend(by_reason[reason][:per_reason])
     if len(selected) < limit:
         selected_ids = {id(item) for item in selected}
-        selected.extend(
-            failure
-            for failure in failures
-            if id(failure) not in selected_ids
-        )
+        selected.extend(failure for failure in failures if id(failure) not in selected_ids)
     return selected[:limit]
 
 
@@ -274,9 +270,7 @@ def audit_images(
         occurrence_by_url[str(resolved_uri)].append(occurrence)
 
     checks = {
-        url: _check_data_image(url)
-        for url in occurrence_by_url
-        if url.startswith("data:image/")
+        url: _check_data_image(url) for url in occurrence_by_url if url.startswith("data:image/")
     }
     with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="image-audit") as executor:
         futures = {
@@ -288,9 +282,7 @@ def audit_images(
             url = futures[future]
             checks[url] = future.result()
 
-    failed_unique = {
-        url: result for url, result in checks.items() if not result["displayable"]
-    }
+    failed_unique = {url: result for url, result in checks.items() if not result["displayable"]}
     failed_occurrences = list(invalid_occurrences)
     for url, result in failed_unique.items():
         failed_occurrences.extend(
@@ -304,8 +296,7 @@ def audit_images(
             for occurrence in occurrence_by_url[url]
         )
     reason_counts = Counter(
-        str(occurrence.get("reason") or "unknown")
-        for occurrence in failed_occurrences
+        str(occurrence.get("reason") or "unknown") for occurrence in failed_occurrences
     )
     markdown_files = {
         candidate
@@ -313,24 +304,20 @@ def audit_images(
         if candidate.is_file() and candidate.suffix.lower() in {".md", ".markdown"}
     }
     invalid_unique_keys = {
-        (str(item.get("reason")), str(item.get("raw_uri")))
-        for item in invalid_occurrences
+        (str(item.get("reason")), str(item.get("raw_uri"))) for item in invalid_occurrences
     }
     raw_markers, outside_code_markers = count_image_markers(root)
     return {
         "generated_at": datetime.now(UTC).isoformat(),
         "root": str(root.expanduser().resolve()),
         "scanned_markdown_files": len(markdown_files),
-        "markdown_files_with_images": len(
-            {occurrence["path"] for occurrence in occurrences}
-        ),
+        "markdown_files_with_images": len({occurrence["path"] for occurrence in occurrences}),
         "raw_markdown_image_markers": raw_markers,
         "image_markers_in_code": raw_markers - outside_code_markers,
         "image_markers_outside_code": outside_code_markers,
         "image_occurrences_outside_code": len(occurrences),
         "unparsed_image_occurrences": sum(
-            occurrence.get("reason") == "unparsed_image_syntax"
-            for occurrence in occurrences
+            occurrence.get("reason") == "unparsed_image_syntax" for occurrence in occurrences
         ),
         "relative_image_occurrences": sum(
             1 for occurrence in occurrences if occurrence["was_relative"]

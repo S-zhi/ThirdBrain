@@ -12,6 +12,16 @@ Go 服务不连接 MongoDB、Zvec、Redis、LLM 或来源站点。v1 仅处理
 `POST /internal/v1/agent-data/retrieval/context`。该 Python 数据面强制
 `update_wiki=false`，由 Python 内部完成 Wiki → 原始 RAG fallback。
 
+## 首次构建
+
+在 `agent-platform/` 执行以下命令。仓库不跟踪 `kitex_gen/`，首次运行和 IDL 变更后需要重新生成。
+
+```bash
+go run github.com/cloudwego/kitex/tool/cmd/kitex@v0.16.3 -module github.com/S-zhi/ThirdBrain/agent-platform idl/agent_platform.thrift
+go test ./...
+go build -o /tmp/thirdbrain-agent .
+```
+
 ## 配置
 
 ```bash

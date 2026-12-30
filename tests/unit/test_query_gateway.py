@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -99,12 +100,17 @@ class PartialBatchService:
         )
 
 
+@pytest.fixture(autouse=True)
+def configure_service_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("KNOWLEDGE_API_KEY", "test-key")
+
+
 def _client(service) -> TestClient:
     """构造仅装配查询路由与指定 Service 的测试应用。"""
     app = FastAPI()
     app.state.agent_query_service = service
     app.include_router(router)
-    return TestClient(app)
+    return TestClient(app, headers={"X-API-Key": "test-key"})
 
 
 def _payload() -> dict:
@@ -126,9 +132,7 @@ def test_filters_require_namespace_and_version() -> None:
     payload = _payload()
     payload["filters"] = {"namespace": "com.example.api.v2"}
 
-    response = _client(SuccessfulService()).post(
-        "/api/v1/agent/query/once", json=payload
-    )
+    response = _client(SuccessfulService()).post("/api/v1/agent/query/once", json=payload)
 
     assert response.status_code == 422
 

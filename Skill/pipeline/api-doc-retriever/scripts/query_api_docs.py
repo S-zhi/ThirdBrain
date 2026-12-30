@@ -50,23 +50,17 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Query versioned API documentation from the local Agent gateway."
     )
-    parser.add_argument(
-        "--query", required=True, help="API name, API ID, or intent text"
-    )
+    parser.add_argument("--query", required=True, help="API name, API ID, or intent text")
     parser.add_argument(
         "--query-type",
         required=True,
         choices=("name", "semantic"),
         help="Use name for identifiers and semantic for natural-language intent",
     )
-    parser.add_argument(
-        "--namespace", required=True, help="Complete versioned namespace"
-    )
+    parser.add_argument("--namespace", required=True, help="Complete versioned namespace")
     parser.add_argument("--version", required=True, help="Exact version segment")
     parser.add_argument("--language", help="Optional language filter, such as cpp")
-    parser.add_argument(
-        "--top-k", type=_top_k, default=5, help="Number of results, 1-20"
-    )
+    parser.add_argument("--top-k", type=_top_k, default=5, help="Number of results, 1-20")
     parser.add_argument(
         "--base-url",
         type=_base_url,
@@ -79,9 +73,7 @@ def _parser() -> argparse.ArgumentParser:
         default=30.0,
         help="Request timeout in seconds",
     )
-    parser.add_argument(
-        "--pretty", action="store_true", help="Pretty-print JSON output"
-    )
+    parser.add_argument("--pretty", action="store_true", help="Pretty-print JSON output")
     return parser
 
 
@@ -120,6 +112,9 @@ def _query(base_url: str, payload: dict[str, Any], timeout: float) -> dict[str, 
         headers={"Accept": "application/json", "Content-Type": "application/json"},
         method="POST",
     )
+    key = os.getenv("KNOWLEDGE_API_KEY", "").strip()
+    if key:
+        request.add_unredirected_header("X-API-Key", key)
     try:
         with urlopen(request, timeout=timeout) as response:
             result = _decode_json(response.read(), context="service response")
@@ -130,8 +125,7 @@ def _query(base_url: str, payload: dict[str, Any], timeout: float) -> dict[str, 
         except QueryClientError:
             detail = body.decode("utf-8", errors="replace") or error.reason
         raise QueryClientError(
-            f"service returned HTTP {error.code}: "
-            f"{json.dumps(detail, ensure_ascii=False)}"
+            f"service returned HTTP {error.code}: {json.dumps(detail, ensure_ascii=False)}"
         ) from error
     except URLError as error:
         raise QueryClientError(f"cannot reach query service: {error.reason}") from error

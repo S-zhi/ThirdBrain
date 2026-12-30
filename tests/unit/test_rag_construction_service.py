@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 import zvec
 
+from src.dao.emb.embedder import Embedder
 from src.service.rag_construction_service import (
     MarkdownArtifact,
     RagConstructionError,
@@ -26,7 +27,7 @@ class FakeRecord:
     description: str = "创建张量"
 
 
-class FakeEmbedder:
+class FakeEmbedder(Embedder):
     """不依赖模型文件的轻量 Embedder。"""
 
     def __init__(self) -> None:
@@ -53,7 +54,7 @@ class FakeProfile:
         self.profile_id = profile_id
         self.collection_name = collection_name
         self.markdown_parser = SimpleNamespace(output_schema_version="2.1")
-        self.markdown_requests = []
+        self.markdown_requests: list[object] = []
 
     def parse_markdown(self, request):
         self.markdown_requests.append(request)

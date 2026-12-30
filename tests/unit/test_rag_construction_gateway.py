@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -95,11 +96,16 @@ class FailingService(SuccessfulService):
         raise error
 
 
+@pytest.fixture(autouse=True)
+def configure_service_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("KNOWLEDGE_API_KEY", "test-key")
+
+
 def _client(service) -> TestClient:
     app = FastAPI()
     app.state.rag_construction_service = service
     app.include_router(router)
-    return TestClient(app)
+    return TestClient(app, headers={"X-API-Key": "test-key"})
 
 
 def test_each_construction_stage_can_be_called_independently() -> None:

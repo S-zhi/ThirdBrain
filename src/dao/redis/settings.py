@@ -38,6 +38,9 @@ class RedisSettings:
     enabled: bool
 
 
+_cached_settings: RedisSettings | None = None
+
+
 def get_redis_settings() -> RedisSettings:
     """读取并缓存 Redis 配置；缺失字段走默认值。
 
@@ -50,12 +53,8 @@ def get_redis_settings() -> RedisSettings:
     - ``REDIS_ENABLED``（``"0"``/``"false"``/``"no"`` 表示禁用）
     """
     global _cached_settings
-    try:
-        cached = _cached_settings  # type: ignore[name-defined]
-        if cached is not None:
-            return cached
-    except NameError:
-        pass
+    if _cached_settings is not None:
+        return _cached_settings
 
     def _int(name: str, default: int) -> int:
         raw = os.environ.get(name, "").strip()
@@ -87,7 +86,4 @@ def get_redis_settings() -> RedisSettings:
 def reset_redis_settings() -> None:
     """清空缓存，仅用于隔离配置相关的单元测试。"""
     global _cached_settings
-    try:
-        del _cached_settings
-    except NameError:
-        pass
+    _cached_settings = None

@@ -5,7 +5,9 @@ import hashlib
 import os
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import cast
 
+import pytest
 from bs4 import BeautifulSoup
 
 from src.doc_sync.adapters.base import AdapterContext
@@ -13,6 +15,7 @@ from src.doc_sync.adapters.hiascend import (
     HiascendAdapterConfig,
     HiascendSourceAdapter,
 )
+from src.doc_sync.http import HttpFetchClient
 from src.doc_sync.models import DocumentRef, FetchResult
 
 BASE = "https://www.hiascend.com/document/detail/zh/CANNCommunityEdition/910beta3/API/ascendcopapi/"
@@ -443,7 +446,9 @@ def test_hiascend_degrades_to_http_after_browser_rate_limit(monkeypatch) -> None
         title_hint="asc_add",
     )
 
-    result = asyncio.run(adapter.fetch(ref, AdapterContext("fallback-test", FakeHTTP())))
+    result = asyncio.run(
+        adapter.fetch(ref, AdapterContext("fallback-test", cast(HttpFetchClient, FakeHTTP())))
+    )
 
     assert calls == {"browser": 2, "http": 1}
     assert result.metadata["fetch_mode"] == "http_fallback"
@@ -480,10 +485,7 @@ def test_hiascend_selects_by_data_item_when_titles_are_ambiguous() -> None:
     ref = DocumentRef(
         source_id="hiascend-test",
         document_id="context::cube_datamove::asc_copy_l0c2gm::asc_copy_l0c2gm_arch_2201",
-        canonical_uri=(
-            f"{BASE}context/cube_datamove/asc_copy_l0c2gm/"
-            "asc_copy_l0c2gm_arch_2201.md"
-        ),
+        canonical_uri=(f"{BASE}context/cube_datamove/asc_copy_l0c2gm/asc_copy_l0c2gm_arch_2201.md"),
         title_hint="asc_copy_l0c2gm",
     )
     soup = BeautifulSoup(
@@ -508,6 +510,8 @@ def test_repository_hiascend_registry_covers_all_markdown() -> None:
     """当前 2249 份来源文档应全部建立唯一身份与 URI 注册。"""
     project_root = Path(__file__).resolve().parents[2]
     target = project_root / "API参考"
+    if not target.is_dir():
+        pytest.skip("未安装 2249 份昇腾离线语料")
     refs = _adapter().bootstrap(target)
 
     assert len(refs) == 2249

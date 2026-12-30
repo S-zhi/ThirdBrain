@@ -251,7 +251,14 @@ def _to_agent_document(
     name = _string_field(fields, "name")
     namespace = _string_field(fields, "namespace")
     version = _string_field(fields, "version")
-    if not name or not namespace or not version:
+    if (
+        not isinstance(api_id, str)
+        or not api_id.strip()
+        or not all(
+            isinstance(value, str) and value.strip()
+            for value in (fields.get("name"), fields.get("namespace"), fields.get("version"))
+        )
+    ):
         raise ValueError("Zvec 查询结果缺少 name、namespace 或 version")
 
     ingested_at = fields.get("ingested_at", 0)
@@ -327,6 +334,7 @@ class AgentQueryService:
         self._record_writer = record_writer
         self._collection_name = collection_name
         self._heatmap_counter = heatmap_counter
+        self._heatmap_tasks: set[asyncio.Task[int]] = set()
 
     def _record_heatmap_hits(self, documents: tuple[AgentApiDocument, ...]) -> None:
         """fire-and-forget 异步计数本轮命中的 API。
@@ -345,7 +353,19 @@ class AgentQueryService:
         task = asyncio.create_task(
             self._heatmap_counter.record_hits(self._collection_name, api_ids)
         )
+        self._heatmap_tasks.add(task)
+        task.add_done_callback(self._heatmap_tasks.discard)
         task.add_done_callback(_swallow_task_exception)
+
+    async def drain_heatmap_tasks(self, timeout: float = 5.0) -> None:
+        """关闭 Redis 前等待计数完成，超时取消剩余任务。"""
+        if self._heatmap_tasks:
+            _, pending = await asyncio.wait(self._heatmap_tasks, timeout=timeout)
+            if pending:
+                logger.warning("heatmap.shutdown_timeout pending=%d", len(pending))
+                for task in pending:
+                    task.cancel()
+                await asyncio.gather(*pending, return_exceptions=True)
 
     @staticmethod
     def _strategy(query_type: AgentQueryType) -> QueryStrategy:
@@ -427,9 +447,24 @@ class AgentQueryService:
             else:
                 raw_results = await asyncio.to_thread(self._retriever.query_semantic, command)
                 include_score = True
-            documents = tuple(
-                _to_agent_document(result, include_score=include_score) for result in raw_results
-            )
+            valid = []
+            for result in raw_results:
+                try:
+                    document = _to_agent_document(result, include_score=include_score)
+                    if (document.namespace, document.version) != (
+                        command.filters.namespace,
+                        command.filters.version,
+                    ):
+                        raise ValueError("命中越界")
+                except (TypeError, ValueError) as error:
+                    logger.warning(
+                        "query.invalid_hit query_record_id=%s error_type=%s",
+                        query_record_id,
+                        type(error).__name__,
+                    )
+                    continue
+                valid.append(document)
+            documents = tuple(valid)
         except Exception as error:
             finished_at = datetime.now(UTC)
             duration_ms = int((time.perf_counter() - started) * 1000)

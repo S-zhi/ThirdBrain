@@ -257,7 +257,9 @@ class SyncStorage:
         html_directories: set[Path] = set()
         default_dir = Path("./data/doc_sync/rendered_html")
         html_directories.add(
-            default_dir.resolve() if default_dir.is_absolute() else (self.config.workspace_root / default_dir).resolve()
+            default_dir.resolve()
+            if default_dir.is_absolute()
+            else (self.config.workspace_root / default_dir).resolve()
         )
         html_directories.add((self.root / "rendered_html").resolve())
         for source in self.config.sources:
@@ -269,7 +271,11 @@ class SyncStorage:
                         html_dir_raw = browser_opts.get("rendered_html_directory")
                         if html_dir_raw:
                             html_dir = Path(html_dir_raw)
-                            resolved_dir = html_dir.resolve() if html_dir.is_absolute() else (self.config.workspace_root / html_dir).resolve()
+                            resolved_dir = (
+                                html_dir.resolve()
+                                if html_dir.is_absolute()
+                                else (self.config.workspace_root / html_dir).resolve()
+                            )
                             html_directories.add(resolved_dir)
 
         # 清理超期的 html 缓存文件及空目录
@@ -293,10 +299,11 @@ class SyncStorage:
                     dirpath = Path(root) / dirname
                     try:
                         resolved_dir = dirpath.resolve()
-                        if resolved_dir.is_relative_to(html_dir.resolve()):
-                            if not any(dirpath.iterdir()):
-                                dirpath.rmdir()
-                                removed.append(resolved_dir)
+                        if resolved_dir.is_relative_to(html_dir.resolve()) and not any(
+                            dirpath.iterdir()
+                        ):
+                            dirpath.rmdir()
+                            removed.append(resolved_dir)
                     except OSError:
                         pass
 

@@ -9,9 +9,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from question_gen import Question
-
-from config import EVAL_NOTE_MAX_CHARS, llm_call, load_prompt
+from benchmark.generate.generate_isok_data.config import EVAL_NOTE_MAX_CHARS, llm_call, load_prompt
+from benchmark.generate.generate_isok_data.question_gen import Question
 
 
 @dataclass
@@ -46,7 +45,9 @@ def generate_answers(
         prompt = prompt.replace("{source_docs}", ", ".join(source_docs))
         prompt = prompt.replace("{doc_contents}", doc_contents)
 
-        system_prompt = "你是一个编程评测专家。请严格按 [ANSWER]...[/ANSWER] 和 [EVAL]...[/EVAL] 标记格式输出。"
+        system_prompt = (
+            "你是一个编程评测专家。请严格按 [ANSWER]...[/ANSWER] 和 [EVAL]...[/EVAL] 标记格式输出。"
+        )
 
         success = False
         for attempt in range(1, max_retries + 1):

@@ -18,7 +18,7 @@ def _index_keys_match(a: Any, b: Any) -> bool:
     Handles different pymongo formats: list of tuples or dict/SON.
     """
     if a is None or b is None:
-        return a == b
+        return a is b
     a_pairs = [(k, v) for k, v in (a.items() if isinstance(a, dict) else a)]
     b_pairs = [(k, v) for k, v in (b.items() if isinstance(b, dict) else b)]
     return a_pairs == b_pairs
@@ -72,7 +72,11 @@ async def create_index_if_missing(
         await collection.create_index(keys, **options)
     except PyMongoError as exc:
         msg = str(exc)
-        if "already exists" in msg or "IndexOptionsConflict" in msg or "IndexKeySpecsConflict" in msg:
+        if (
+            "already exists" in msg
+            or "IndexOptionsConflict" in msg
+            or "IndexKeySpecsConflict" in msg
+        ):
             # Race condition: another process created the index concurrently.
             return
         raise remap_pymongo_error(exc) from exc

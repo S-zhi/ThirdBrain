@@ -26,6 +26,7 @@ class DummyAdapter(SourceAdapter):
 
     adapter_type = "unit-dummy-factory"
     config_model = DummyOptions
+    options: DummyOptions
 
     def bootstrap(self, target_directory: Path) -> list[DocumentRef]:
         """返回空的现有文档注册表。"""

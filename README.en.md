@@ -2,7 +2,7 @@
 
 English | [简体中文](./README.md)
 
-[![Python](https://img.shields.io/badge/Python-3.14%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![Python](https://img.shields.io/badge/Python-3.14-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![uv](https://img.shields.io/badge/package%20manager-uv-6B4FBB)](https://docs.astral.sh/uv/)
 [![Zvec](https://img.shields.io/badge/vector%20store-Zvec-1677FF)](https://github.com/alibaba/zvec)
@@ -16,6 +16,20 @@ The repository currently contains four independently runnable or composable path
 - Document construction and synchronization: fetch allowlisted sources, extract Markdown, convert to profile YAML, and write Zvec with dry-run, incremental sync, and resume support.
 - Relation graph and benchmarks: maintain Knowledge relations and provide Knowledge regression cases plus a public CANN Judge dataset synchronizer.
 
+## v1 Quickstart & Verification
+
+From the repository root, use [uv](https://docs.astral.sh/uv/) with Python 3.14 on a platform with a Zvec wheel. Installation needs network access or a populated uv cache.
+
+```bash
+uv sync --locked
+uv run python -m src.cli.demo --check
+uv run python -m src.cli.demo
+```
+
+Expect `PASS health web auth ingest name batch semantic scope retrieval`. The last command serves [the search page](http://127.0.0.1:8000/web/) on loopback. Paste the temporary key printed at startup (or use your existing `KNOWLEDGE_API_KEY`) and search for `CreateTensor`. Expect a signature for `org.example.tensor.v1` / `v1` and no result for `v2`. Use `--port 8080` to change ports.
+
+The demo imports [a fictional API](examples/demo.yaml) into a temporary Zvec collection, uses deterministic token hashing and keeps up to 100 query snapshots in memory. It needs no credentials, model downloads, MongoDB or Redis. Ctrl+C discards the data. See [v1 delivery notes](docs/V1_DELIVERY.md) for coverage and limits.
+
 ## Understand it in 30 seconds
 
 ```mermaid
@@ -23,7 +37,7 @@ flowchart LR
     A[Official docs / YAML] --> B[Sync and structured construction]
     B --> C[(MongoDB source of truth)]
     B --> D[(Zvec derived index)]
-    C --> E[Exact name retrieval]
+    D --> E[Exact name retrieval]
     D --> F[Dense + sparse retrieval]
     E --> G[FastAPI Gateway]
     F --> G
@@ -62,7 +76,7 @@ Core principles:
 
 | Area | Current implementation |
 |---|---|
-| Python | `>=3.14` |
+| Python | `3.14.x` |
 | Package manager | [uv](https://docs.astral.sh/uv/) |
 | Web service | FastAPI + Uvicorn |
 | Source of truth | MongoDB 8.x or MongoDB Atlas |
@@ -71,87 +85,32 @@ Core principles:
 | Offline embedding path | `sentence-transformers/all-MiniLM-L6-v2`, 384 dimensions |
 | Document conversion | Python rule-based parsing plus optional OpenAI-compatible LLM / DashScope flows |
 
-## Quick Start
+## Persistent gateway
 
-The following starts the full API documentation query service. See the [full Quick Start](docs/quick-start.md) for detailed troubleshooting.
-
-### 1. Install dependencies
+Stop the demo first. Start MongoDB 8 locally or set the URI for your deployment. For a disposable development database, use `docker run -d --name thirdbrain-mongo -p 127.0.0.1:27017:27017 mongo:8.0`. The following Bash commands write a sample to the configured collection and incur embedding usage. Use a fresh checkout and development storage.
 
 ```bash
-uv sync
+export RAG_MONGO_URI=mongodb://127.0.0.1:27017
+export REDIS_ENABLED=false
+read -rsp 'KNOWLEDGE_API_KEY ' KNOWLEDGE_API_KEY
+export KNOWLEDGE_API_KEY
+read -rsp 'DASHSCOPE_API_KEY ' DASHSCOPE_API_KEY
+export DASHSCOPE_API_KEY
+uv run python -m src.script.ingest examples/demo.yaml --collection ascendc_api --dry-run
+uv run python -m src.script.ingest examples/demo.yaml --collection ascendc_api
+uv run uvicorn src.main:app --host 127.0.0.1 --port 8000
 ```
 
-### 2. Configure the environment
+In a second shell export the same service key (or load it securely in both shells before startup). The query should return one document. These requests also work with the demo and its key.
 
 ```bash
-cp .env.example .env
+curl -fsS http://127.0.0.1:8000/health
+curl -fsS http://127.0.0.1:8000/api/v1/agent/query/once \
+  -H "X-API-Key: $KNOWLEDGE_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"query":"CreateTensor","query_type":"name","filters":{"namespace":"org.example.tensor.v1","version":"v1"}}'
 ```
 
-At minimum, configure DashScope and MongoDB:
-
-```ini
-DASHSCOPE_API_KEY=your-dashscope-api-key
-RAG_MONGO_URI=mongodb://127.0.0.1:27017
-RAG_MONGO_DATABASE=rag_cold_api
-RAG_MONGO_INIT_MODE=auto
-```
-
-`.env` is ignored by Git. Load it before starting the service, ingestion, or semantic queries:
-
-```bash
-set -a
-source .env
-set +a
-```
-
-Never put API keys in `config.yaml`.
-
-### 3. Start MongoDB
-
-For local development:
-
-```bash
-docker run -d \
-  --name rag-mongodb \
-  -p 27017:27017 \
-  -v rag-mongodb-data:/data/db \
-  mongo:8.0
-```
-
-### 4. Start FastAPI
-
-```bash
-uv run uvicorn src.main:app --reload
-```
-
-After startup:
-
-- Swagger UI: <http://127.0.0.1:8000/docs>
-- OpenAPI JSON: <http://127.0.0.1:8000/openapi.json>
-- Static web assets, when enabled: <http://127.0.0.1:8000/web>
-
-Startup initializes MongoDB collections and indexes. If MongoDB is unavailable, the application may enter a degraded mode, but storage-backed query endpoints return `503`.
-
-### 5. Query an API document
-
-Exact name lookup:
-
-```bash
-curl -sS -X POST 'http://127.0.0.1:8000/api/v1/agent/query/once' \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "query": "ListTensorDesc",
-    "query_type": "name",
-    "top_k": 5,
-    "filters": {
-      "namespace": "com.huawei.cann.ascendc.op.910beta3",
-      "version": "910beta3",
-      "language": "cpp"
-    }
-  }'
-```
-
-For natural-language retrieval, change `query_type` to `semantic`. This calls the configured embedding provider and may incur API usage. `namespace` and `version` are mandatory filters.
+`/health` returns HTTP 200 for liveness. Inspect `status` and startup flags for degraded operation. Missing service key returns 503 on protected routes. Missing or invalid credentials return 401 when configured. The same key grants admin writes. Restrict access to trusted operators and use TLS. [OpenAPI](http://127.0.0.1:8000/docs) lists the routes.
 
 ## Configuration
 
@@ -171,7 +130,7 @@ zvec:
   default_collection: ascendc_api
 ```
 
-Set `embedder.type` to `local` for offline embeddings. The local model may be downloaded on first use.
+For MiniLM set `embedder.type` to `local`, run `uv sync --locked --extra local`, then use `uv run --extra local` for ingestion and serving. Cache the model before offline use. Use a new collection for the new dimension.
 
 ### Important environment variables
 
@@ -179,7 +138,7 @@ Set `embedder.type` to `local` for offline embeddings. The local model may be do
 |---|---|
 | `DASHSCOPE_API_KEY` | Bailian embeddings; required by the default semantic query and YAML ingestion paths |
 | `RAG_MONGO_*` | MongoDB URI, database, collections, pool, and initialization mode; see `.env.example` |
-| `KNOWLEDGE_API_KEY` | Bearer / `X-API-Key` authentication for Knowledge and Graph routes |
+| `KNOWLEDGE_API_KEY` | Bearer or `X-API-Key` for all `/api/v1/*` routes |
 | `KNOWLEDGE_LLM_API_KEY` / `OPENAI_API_KEY` | Enables Knowledge update writes; the former takes priority |
 | `KNOWLEDGE_LLM_BASE_URL` / `OPENAI_BASE_URL` | Optional OpenAI-compatible provider URL |
 | `KNOWLEDGE_LLM_MODEL` / `OPENAI_MODEL` | Optional Knowledge model name; defaults to `gpt-4o-mini` |
@@ -195,17 +154,20 @@ Use the OpenAPI document at `/docs` as the source of truth. Main routes:
 
 | Route | Purpose | Authentication |
 |---|---|---|
-| `POST /api/v1/agent/query/once` | Single API documentation query | No built-in service key; deploy behind a controlled network or upstream gateway |
-| `POST /api/v1/agent/query/batch` | Batch API documentation queries | Same as above |
+| `GET /health` | Startup flags | Public |
+| `POST /api/v1/retrieval/query` | Wiki → RAG | `KNOWLEDGE_API_KEY` |
+| `GET /api/v1/heatmap/data`, `GET /api/v1/heatmap/collections` | Redis hit counts | `KNOWLEDGE_API_KEY` |
+| `POST /api/v1/agent/query/once` | Single API documentation query | `KNOWLEDGE_API_KEY` |
+| `POST /api/v1/agent/query/batch` | Batch API documentation queries | `KNOWLEDGE_API_KEY` |
 | `POST /api/v1/knowledge/query` | Query published Knowledge Artifacts | `KNOWLEDGE_API_KEY` |
 | `POST /api/v1/knowledge/update` | LLM extraction, evidence validation, and Knowledge publication | `KNOWLEDGE_API_KEY` + LLM key |
 | `GET /api/v1/graph/edges` | Query relations for a scope | `KNOWLEDGE_API_KEY` |
 | `POST /api/v1/graph/link/confirm` | Confirm or reject a relation | `KNOWLEDGE_API_KEY` |
-| `POST /api/v1/admin/rag-construction/markdown/extract` | Extract Markdown through a source adapter | Add external authentication in deployment |
-| `POST /api/v1/admin/rag-construction/yaml/convert` | Markdown → profile YAML | Add external authentication in deployment |
-| `POST /api/v1/admin/rag-construction/zvec/index` | Validate YAML and write Zvec | Add external authentication in deployment |
-| `POST /api/v1/admin/rag-construction/pipeline/run` | Extract → convert → index | Add external authentication in deployment |
-| `POST /api/v1/admin/yaml-imports/batch` | Batch import YAML into MongoDB | Add external authentication in deployment |
+| `POST /api/v1/admin/rag-construction/markdown/extract` | Extract Markdown through a source adapter | `KNOWLEDGE_API_KEY` |
+| `POST /api/v1/admin/rag-construction/yaml/convert` | Markdown → profile YAML | `KNOWLEDGE_API_KEY` |
+| `POST /api/v1/admin/rag-construction/zvec/index` | Validate YAML and write Zvec | `KNOWLEDGE_API_KEY` |
+| `POST /api/v1/admin/rag-construction/pipeline/run` | Extract → convert → index | `KNOWLEDGE_API_KEY` |
+| `POST /api/v1/admin/yaml-imports/batch` | Batch import YAML into MongoDB | `KNOWLEDGE_API_KEY` |
 
 Knowledge query contracts, budgets, and boundaries are documented in [docs/knowledge-query.md](docs/knowledge-query.md). Knowledge updates do not accept a Markdown file path; callers must first construct a `KnowledgeDocumentInput` with stable `SourcePart` values.
 
@@ -214,12 +176,12 @@ Knowledge query contracts, budgets, and boundaries are documented in [docs/knowl
 ### YAML → Zvec
 
 ```bash
-uv run python src/script/ingest.py \
-  ingest/output/Sub/SIMD_API/其他数据类型/ListTensorDesc.yaml \
+uv run python -m src.script.ingest \
+  examples/demo.yaml \
   --dry-run
 
-uv run python src/script/ingest.py \
-  ingest/output/Sub/SIMD_API/其他数据类型/ListTensorDesc.yaml \
+uv run python -m src.script.ingest \
+  examples/demo.yaml \
   --collection ascendc_api
 ```
 
@@ -332,6 +294,7 @@ uv run pytest tests/benchmark
 # Lint and formatting
 uv run ruff check .
 uv run ruff format --check .
+uv run mypy .
 ```
 
 For the live Bailian test:
@@ -341,7 +304,7 @@ RUN_BAILIAN_LIVE=1 DASHSCOPE_API_KEY=your-key \
   uv run pytest tests/integration/test_bailian_live.py
 ```
 
-The end-to-end local-embedding smoke test is `tests/manual/smoke_e2e.py`; it uses a temporary Zvec directory and does not modify the default collection. Strict public-API type checking can be run after installing `mypy` in the development environment; it is not currently declared as a dev dependency in `pyproject.toml`.
+For storage tests use `RUN_MONGO_LIVE=1 RUN_REDIS_LIVE=1 uv run pytest tests` against dedicated test services. Transaction rollback requires a replica set.
 
 ## Current boundaries
 
@@ -349,12 +312,10 @@ The end-to-end local-embedding smoke test is `tests/manual/smoke_e2e.py`; it use
 - The Knowledge intake layer does not parse Markdown file paths; an upstream adapter must create stable, ordered `SourcePart` values.
 - Zvec is a derived index, not the source of truth. Rebuild it from the MongoDB active Catalog when necessary.
 - Do not commit `data/`, crawled artifacts, model caches, or local secrets.
-- Before exposing the service publicly, add upstream authentication, network isolation, and rate limiting for administrative routes that do not currently include a service-key dependency.
+- Protect admin routes with upstream role checks, private networking and rate limits.
 
 ## Contributing and security
 
 Before submitting changes, run at least `uv run ruff check .` and the relevant tests. New retrieval strategies should include unit tests and a Benchmark case. Preserve the official casing and dot-separated form of `namespace` and `version`.
 
 The repository currently has no formal `SECURITY.md` or security-reporting email. Do not disclose vulnerabilities through public Issues; the formal private disclosure channel needs to be added. The repository also has no root `LICENSE` file; licensing information for included third-party material is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), while the project license itself needs to be added.
-
-Current package version: `0.1.0`. Release and changelog procedures need to be added.

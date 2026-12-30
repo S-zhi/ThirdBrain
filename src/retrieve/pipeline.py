@@ -12,7 +12,7 @@ Knowledge Wiki 仍然是独立的只读查询面，原始 API RAG 通过 ``Sourc
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from time import perf_counter
@@ -44,6 +44,7 @@ from src.dao.emb.schema import (
     FIELD_SPARSE_EMBEDDING,
     FIELD_VERSION,
 )
+from src.dao.emb.searcher import _to_results
 from src.knowledge.context_builder import BUDGETS, build_recall_capsule
 from src.knowledge.models import (
     ArtifactStatus,
@@ -70,7 +71,6 @@ from src.knowledge.query_contracts import (
     RetrievalHit,
     TraceStage,
 )
-from src.knowledge.query_service import KnowledgeQueryService
 from src.knowledge.ranking import fuse_hits
 from src.knowledge.service import KnowledgeUpdateService
 from src.rag import RagSchemaProfile, get_rag_profile
@@ -171,35 +171,7 @@ def _string_field(fields: dict[str, Any], name: str) -> str:
 def _raw_results(raw: object) -> list[SearchResult]:
     """兼容 Zvec 的 list/dict/Doc-like 结果形状。"""
 
-    if raw is None:
-        return []
-    if isinstance(raw, dict):
-        values: Iterable[object] = raw.values()
-    elif isinstance(raw, Iterable) and not isinstance(raw, (str, bytes)):
-        values = raw
-    else:
-        return []
-
-    results: list[SearchResult] = []
-    for value in values:
-        if isinstance(value, dict):
-            doc_id = value.get("id") or value.get("doc_id")
-            fields = value.get("fields") or {}
-            score = value.get("score") or 0.0
-        else:
-            doc_id = getattr(value, "id", None)
-            fields = getattr(value, "fields", {}) or {}
-            score = getattr(value, "score", 0.0) or 0.0
-        if not doc_id:
-            continue
-        results.append(
-            SearchResult(
-                doc_id=str(doc_id),
-                score=float(score),
-                fields=dict(fields) if isinstance(fields, dict) else {},
-            )
-        )
-    return results
+    return _to_results(raw)
 
 
 def _escape_filter(value: str) -> str:
@@ -300,12 +272,13 @@ class RagSourceReader:
         limit: int,
     ) -> SourceSearchResult:
         scope = options.scope
-        collection_id = (
-            scope.rag_collection_ids[0] if scope.rag_collection_ids else self._rag_collection_id
-        )
-        embedder: Embedder = self._embedder_factory()
+        collection_id = self._rag_collection_id
+        if scope.rag_collection_ids and collection_id not in scope.rag_collection_ids:
+            return SourceSearchResult(warnings=("RAG_COLLECTION_OUT_OF_SCOPE",))
         warnings: list[str] = []
+        embedder: Embedder | None = None
         try:
+            embedder = self._embedder_factory()
             search_query = SearchQuery(
                 text=query,
                 namespace=scope.namespace,
@@ -343,6 +316,12 @@ class RagSourceReader:
             )[:limit]
             hits: list[SourceRetrievalHit] = []
             for result in fused:
+                if (result.fields.get(FIELD_NAMESPACE), result.fields.get(FIELD_VERSION)) != (
+                    scope.namespace,
+                    scope.version,
+                ) or not result.fields.get(FIELD_NAME):
+                    warnings.append("RAG_INVALID_HIT")
+                    continue
                 signals = []
                 ids = {item.doc_id for item in exact}
                 if result.doc_id in ids:
@@ -373,7 +352,8 @@ class RagSourceReader:
         except Exception as error:
             raise SourceReaderError("原始 RAG 检索不可用") from error
         finally:
-            embedder.close()
+            if embedder is not None:
+                embedder.close()
 
 
 def _source_to_item(hit: SourceRetrievalHit, wiki_id: str) -> KnowledgeItem:
@@ -534,12 +514,18 @@ def _merge_trace(
     return tuple(trace)
 
 
+class WikiReader(Protocol):
+    async def query_knowledge(
+        self, query: str, options: QueryKnowledgeOptions
+    ) -> QueryKnowledgeResult: ...
+
+
 class RetrievalPipelineService:
     """统一执行 Wiki 命中、RAG fallback、Context 构造和更新调度。"""
 
     def __init__(
         self,
-        wiki_service: KnowledgeQueryService,
+        wiki_service: WikiReader,
         source_reader: SourceReader,
         update_scheduler: KnowledgeUpdateScheduler | None = None,
     ) -> None:
@@ -643,7 +629,7 @@ class RetrievalPipelineService:
                 guidance="Say the knowledge base has no reliable match instead of guessing.",
             )
 
-        capsule, capsule_usage = build_recall_capsule(list(ranked), options.budget)
+        capsule, capsule_usage = build_recall_capsule(tuple(ranked), options.budget)
         all_knowledge_hits = tuple(wiki_items)
         all_source_hits = tuple(source_ranked)
         graph_usage = wiki_result.budget_report.get("graph_context")

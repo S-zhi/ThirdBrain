@@ -30,9 +30,7 @@ class YamlDocumentInsertResult:
 def validate_collection_name(name: str) -> None:
     """限制动态 Collection 名，避免访问 MongoDB 保留命名空间。"""
     if not COLLECTION_NAME_PATTERN.fullmatch(name) or name.startswith("system."):
-        raise DAOValidationError(
-            "collection name must match ^[a-z][a-z0-9_]{0,62}$"
-        )
+        raise DAOValidationError("collection name must match ^[a-z][a-z0-9_]{0,62}$")
 
 
 def _resolve_document_identity(document: Mapping[str, Any]) -> tuple[str, str]:

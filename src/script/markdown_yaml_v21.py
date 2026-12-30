@@ -11,6 +11,7 @@ from typing import Any
 from urllib.parse import urljoin, urlparse
 
 import yaml
+
 from config import MarkdownAiNodeConfig, MarkdownToYamlConfig
 
 SCHEMA_VERSION = "2.1"
@@ -592,7 +593,7 @@ def _first_signature(code_blocks: list[dict[str, Any]], name: str) -> str:
         content = str(block.get("content") or "")
         if re.search(r"(?:示例|example)", heading, flags=re.IGNORECASE):
             continue
-        signatures = SIGNATURE_PATTERN.findall(content)
+        signatures: list[str] = SIGNATURE_PATTERN.findall(content)
         if signatures and (not name or name in signatures[0]):
             return signatures[0].strip()
     return ""

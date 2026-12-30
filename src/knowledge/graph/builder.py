@@ -14,6 +14,7 @@ false 的边直接丢弃，不参与打分。
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -24,6 +25,7 @@ from src.knowledge.graph.models import (
     Direction,
     GraphEdge,
     IncrementalUpdateStats,
+    StrengthScoreBreakdown,
     StrengthTier,
     edge_id,
     utc_now,
@@ -31,6 +33,7 @@ from src.knowledge.graph.models import (
 from src.knowledge.graph.scoring import build_breakdown, infer_direction
 from src.knowledge.graph.storage import MongoRelationGraphStore
 from src.knowledge.models import (
+    ActiveArtifact,
     ArtifactRelation,
     ArtifactStatus,
 )
@@ -39,7 +42,7 @@ if TYPE_CHECKING:
     from src.knowledge.contracts import KnowledgeRepository
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class BuildStats:
     """一次图构建的统计报表，供 CLI 展示。"""
 
@@ -89,7 +92,7 @@ class RelationGraphBuilder:
 
     def _build_from_artifacts(
         self,
-        artifacts: list,
+        artifacts: Sequence[ActiveArtifact],
         *,
         wiki_id: str,
         namespace: str,
@@ -101,12 +104,12 @@ class RelationGraphBuilder:
             artifact for artifact in artifacts if artifact.status == ArtifactStatus.ACTIVE
         ]
         # 目标解析：canonical_name → artifact
-        by_canonical: dict[str, object] = {
+        by_canonical: dict[str, ActiveArtifact] = {
             artifact.draft.canonical_name: artifact for artifact in active_artifacts
         }
 
         # === 第一遍：密度统计 + 初版边 ====================================
-        pair_density: dict[tuple[str, str], int] = defaultdict(int)
+        pair_density: dict[tuple[str, ...], int] = defaultdict(int)
         raw_edges: list[GraphEdge] = []
         stats = BuildStats(artifacts_scanned=len(active_artifacts))
 
@@ -235,7 +238,7 @@ class RelationGraphBuilder:
         version_match: bool,
         density_count: int,
         reverse_edge_id: str | None,
-        breakdown,
+        breakdown: StrengthScoreBreakdown,
     ) -> GraphEdge:
         """组装一条 GraphEdge。集中在此便于将来加 LLM 维度时统一插入。"""
 
@@ -308,7 +311,7 @@ class RelationGraphBuilder:
         all_by_canonical = {artifact.draft.canonical_name: artifact for artifact in all_artifacts}
 
         # === 2. 校验输入 ===================================================
-        input_artifacts: list = []
+        input_artifacts: list[ActiveArtifact] = []
         missing: list[str] = []
         for aid in unique_ids:
             artifact = all_by_id.get(aid)
@@ -372,7 +375,7 @@ class RelationGraphBuilder:
                 pair_set.add((source_id, target_id))
 
         # === 5. 查 DB 拿真实无向 density ================================
-        pair_density: dict[tuple[str, str], int] = {}
+        pair_density: dict[tuple[str, ...], int] = {}
         for id_a, id_b in pair_set:
             pair_density[(id_a, id_b)] = await self._store.count_pair_edges_between(
                 wiki_id, namespace, version, id_a, id_b

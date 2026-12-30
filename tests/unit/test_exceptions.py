@@ -1,5 +1,4 @@
 """异常体系：ConfigError 跨模块同一类，继承关系。"""
-import pytest
 
 import config as cfg
 from src.dao.emb.exceptions import (
@@ -36,6 +35,7 @@ class TestConfigErrorIdentity:
 
     def test_exported_from_emb_package(self):
         from src.dao.emb import ConfigError as Exported
+
         assert Exported is ConfigError
 
 
@@ -49,9 +49,14 @@ class TestExceptionHierarchy:
         assert issubclass(NotSupportedError, EmbError)
 
     def test_catch_all_via_emb_error(self):
-        for exc_cls in (EmbedderError, SchemaMismatchError,
-                        CollectionNotFoundError, DocBuildError,
-                        SearchError, NotSupportedError):
+        for exc_cls in (
+            EmbedderError,
+            SchemaMismatchError,
+            CollectionNotFoundError,
+            DocBuildError,
+            SearchError,
+            NotSupportedError,
+        ):
             try:
                 raise exc_cls("test")
             except EmbError as e:

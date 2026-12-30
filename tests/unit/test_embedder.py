@@ -21,10 +21,10 @@ from src.dao.emb.embedder import (
 )
 from src.dao.emb.exceptions import EmbedderError
 
-
 # ---------------------------------------------------------------------------
 # TFIDFSparseEncoder
 # ---------------------------------------------------------------------------
+
 
 class TestTokenize:
     def test_empty(self):
@@ -128,17 +128,9 @@ class TestEncode:
     def test_max_on_id_collision(self):
         # 多个 token 撞同一 id → 取 max
         enc = TFIDFSparseEncoder()
-        # 找两个 token 撞同一 id
-        target_id = None
-        for a, b in [("alpha", "beta"), ("gamma", "delta"), ("epsilon", "zeta")]:
-            if TFIDFSparseEncoder._token_to_id(a) == TFIDFSparseEncoder._token_to_id(b):
-                target_id = TFIDFSparseEncoder._token_to_id(a)
-                break
-        if target_id is None:
-            pytest.skip("hash collision not available for these tokens")
-        # 用没 fit 的 encoder（idf=1.0）
-        out = enc.encode("alpha beta")
-        assert out[target_id] == 1.0  # max(1, 1) = 1
+        enc.fit(["alpha beta"])
+        with patch.object(enc, "_token_to_id", return_value=7):
+            assert enc.encode("alpha alpha beta") == enc.encode("alpha alpha")
 
     def test_returns_dict_with_int_keys(self):
         enc = TFIDFSparseEncoder()
@@ -153,9 +145,13 @@ class TestEncode:
 # build_embedder 工厂
 # ---------------------------------------------------------------------------
 
+
 class TestBuildEmbedder:
     def test_bailian_uses_config(self, use_tmp_config):
-        # 默认 type=bailian；use_tmp_config 已经把单例指向临时 cfg
+        import config
+
+        cfg = config.get_config()
+        config._config = replace(cfg, embedder=replace(cfg.embedder, type="bailian"))
         with patch("src.dao.emb.embedder.BailianEmbedder") as MockBailian:
             mock_instance = MagicMock()
             MockBailian.return_value = mock_instance
@@ -165,11 +161,13 @@ class TestBuildEmbedder:
         kwargs = MockBailian.call_args.kwargs
         assert kwargs["model"] == "qwen3.7-text-embedding"
         assert kwargs["dimension"] == 2048
-        assert kwargs["max_retries"] == 2
+        assert kwargs["max_retries"] == 3
 
     def test_local_uses_config(self, use_tmp_config):
         from dataclasses import replace
+
         import config
+
         # 切到 local
         new_emb = replace(config._config.embedder, type="local")
         config._config = replace(config._config, embedder=new_emb)
@@ -187,7 +185,9 @@ class TestBuildEmbedder:
 
     def test_unknown_type_raises(self, use_tmp_config):
         from dataclasses import replace
+
         import config
+
         # 替换 embedder 块为带非法 type 的版本
         new_emb = replace(config._config.embedder, type="magic")  # type: ignore[arg-type]
         config._config = replace(config._config, embedder=new_emb)
@@ -200,10 +200,12 @@ class TestBuildEmbedder:
 # BailianEmbedder — 构造路径
 # ---------------------------------------------------------------------------
 
+
 class TestBailianEmbedderConstruction:
     def test_missing_api_key_raises_config_error(self, tmp_config, monkeypatch):
         monkeypatch.delenv("DASHSCOPE_API_KEY", raising=False)
         from src.dao.emb.embedder import BailianEmbedder
+
         with pytest.raises(Exception) as exc:
             BailianEmbedder(model="x", dimension=4, max_retries=1, timeout=1)
         # 来自 config.ConfigError
@@ -212,17 +214,23 @@ class TestBailianEmbedderConstruction:
     def test_missing_dashscope_module_raises_embedder_error(self, tmp_config, monkeypatch):
         # 把 dashscope 这个 name 暂时从 sys.modules 拿掉
         import sys
-        monkeypatch.delitem(sys.modules, "zvec", raising=False)
+
         monkeypatch.setitem(sys.modules, "dashscope", None)
         from src.dao.emb.embedder import BailianEmbedder
+
         with pytest.raises(EmbedderError) as exc:
             BailianEmbedder(model="x", dimension=4, max_retries=1, timeout=1)
-        assert "dashscope" in str(exc.value).lower() or "未安装" in str(exc.value) or "初始化失败" in str(exc.value)
+        assert (
+            "dashscope" in str(exc.value).lower()
+            or "未安装" in str(exc.value)
+            or "初始化失败" in str(exc.value)
+        )
 
 
 # ---------------------------------------------------------------------------
 # BailianEmbedder — embed_dense 行为
 # ---------------------------------------------------------------------------
+
 
 def _make_fake_response(status_code: int, embeddings: list | None = None, message: str = "ok"):
     """构造一个像 dashscope.TextEmbedding.call 返回的对象。"""
@@ -239,80 +247,93 @@ def _make_fake_response(status_code: int, embeddings: list | None = None, messag
 class TestBailianEmbedDense:
     def _build(self, **kwargs) -> Any:
         from src.dao.emb.embedder import BailianEmbedder
-        defaults = dict(model="text-embedding-v3", dimension=4, max_retries=3, timeout=10)
+
+        defaults: dict[str, Any] = {
+            "model": "text-embedding-v3",
+            "dimension": 4,
+            "max_retries": 3,
+            "timeout": 10,
+        }
         defaults.update(kwargs)
-        # dashscope 已经在 deps 里，不 patch；只 patch _TextEmbedding.call
+        # dashscope 已经在 deps 里，不 patch；只 patch _call
         return BailianEmbedder(**defaults)
 
     def test_success_returns_vec(self, tmp_config):
         emb = self._build(dimension=4)
-        emb._TextEmbedding.call = MagicMock(return_value=_make_fake_response(200, [[0.1, 0.2, 0.3, 0.4]]))  # type: ignore[attr-defined]
+        emb._call = MagicMock(return_value=_make_fake_response(200, [[0.1, 0.2, 0.3, 0.4]]))  # type: ignore[attr-defined]
         vec = emb.embed_dense("hello")
         assert vec == [0.1, 0.2, 0.3, 0.4]
-        emb._TextEmbedding.call.assert_called_once()  # type: ignore[attr-defined]
+        emb._call.assert_called_once()  # type: ignore[attr-defined]
         # 验证参数透传
-        call_kwargs = emb._TextEmbedding.call.call_args.kwargs  # type: ignore[attr-defined]
+        call_kwargs = emb._call.call_args.kwargs  # type: ignore[attr-defined]
         assert call_kwargs["text_type"] == "document"
         assert call_kwargs["dimension"] == 4
 
     def test_query_mode_passes_text_type(self, tmp_config):
         emb = self._build(dimension=4)
-        emb._TextEmbedding.call = MagicMock(return_value=_make_fake_response(200, [[0.1] * 4]))  # type: ignore[attr-defined]
+        emb._call = MagicMock(return_value=_make_fake_response(200, [[0.1] * 4]))  # type: ignore[attr-defined]
         emb.embed_dense("q", mode="query")
-        assert emb._TextEmbedding.call.call_args.kwargs["text_type"] == "query"  # type: ignore[attr-defined]
+        assert emb._call.call_args.kwargs["text_type"] == "query"  # type: ignore[attr-defined]
 
     def test_dimension_mismatch_raises(self, tmp_config):
         emb = self._build(dimension=4)
         # 返回 3 维
-        emb._TextEmbedding.call = MagicMock(return_value=_make_fake_response(200, [[0.1, 0.2, 0.3]]))  # type: ignore[attr-defined]
+        emb._call = MagicMock(return_value=_make_fake_response(200, [[0.1, 0.2, 0.3]]))  # type: ignore[attr-defined]
         with pytest.raises(EmbedderError) as exc:
             emb.embed_dense("hello")
         assert "3" in str(exc.value) and "4" in str(exc.value)
 
     def test_4xx_raises_immediately(self, tmp_config):
         emb = self._build(dimension=4, max_retries=3)
-        emb._TextEmbedding.call = MagicMock(return_value=_make_fake_response(401, message="bad key"))  # type: ignore[attr-defined]
+        emb._call = MagicMock(return_value=_make_fake_response(401, message="bad key"))  # type: ignore[attr-defined]
         with pytest.raises(EmbedderError) as exc:
             emb.embed_dense("hello")
         assert "4xx" in str(exc.value)
         assert "401" in str(exc.value)
         # 4xx 不重试：只调一次
-        assert emb._TextEmbedding.call.call_count == 1  # type: ignore[attr-defined]
+        assert emb._call.call_count == 1  # type: ignore[attr-defined]
 
     def test_5xx_retries_until_exhausted(self, tmp_config):
         emb = self._build(dimension=4, max_retries=3)
-        emb._TextEmbedding.call = MagicMock(return_value=_make_fake_response(500, message="boom"))  # type: ignore[attr-defined]
+        emb._call = MagicMock(return_value=_make_fake_response(500, message="boom"))  # type: ignore[attr-defined]
         with pytest.raises(EmbedderError) as exc:
             emb.embed_dense("hello")
         assert "5xx" in str(exc.value) or "重试" in str(exc.value)
         # 5xx 重试 max_retries 次
-        assert emb._TextEmbedding.call.call_count == 3  # type: ignore[attr-defined]
+        assert emb._call.call_count == 3  # type: ignore[attr-defined]
 
     def test_5xx_succeeds_on_retry(self, tmp_config):
         emb = self._build(dimension=4, max_retries=3)
         # 前两次 5xx，第三次成功
-        emb._TextEmbedding.call = MagicMock(side_effect=[  # type: ignore[attr-defined]
-            _make_fake_response(500, message="oops"),
-            _make_fake_response(503, message="busy"),
-            _make_fake_response(200, [[0.5] * 4]),
-        ])
+        emb._call = MagicMock(
+            side_effect=[  # type: ignore[attr-defined]
+                _make_fake_response(500, message="oops"),
+                _make_fake_response(503, message="busy"),
+                _make_fake_response(200, [[0.5] * 4]),
+            ]
+        )
         vec = emb.embed_dense("hello")
         assert vec == [0.5] * 4
-        assert emb._TextEmbedding.call.call_count == 3  # type: ignore[attr-defined]
+        assert emb._call.call_count == 3  # type: ignore[attr-defined]
 
     def test_network_exception_retries(self, tmp_config):
         emb = self._build(dimension=4, max_retries=2)
-        emb._TextEmbedding.call = MagicMock(side_effect=ConnectionError("net"))  # type: ignore[attr-defined]
+        emb._call = MagicMock(side_effect=ConnectionError("net"))  # type: ignore[attr-defined]
         with pytest.raises(EmbedderError) as exc:
             emb.embed_dense("hello")
         assert "重试" in str(exc.value)
-        assert emb._TextEmbedding.call.call_count == 2  # type: ignore[attr-defined]
+        assert emb._call.call_count == 2  # type: ignore[attr-defined]
 
 
 class TestBailianEmbedSparse:
     def test_returns_dict(self, tmp_config):
         emb = self._build_helper()
-        out = emb.embed_sparse("数据同步")
+        response = _make_fake_response(200)
+        response.output = {"embeddings": [{"sparse_embedding": [{"index": 7, "value": 0.8}]}]}
+        emb._call = MagicMock(return_value=response)
+        out = emb.embed_sparse("数据同步", mode="query")
+        assert out == {7: 0.8}
+        assert emb._call.call_args.kwargs["text_type"] == "query"
         assert isinstance(out, dict)
         assert all(isinstance(k, int) and isinstance(v, float) for k, v in out.items())
 
@@ -323,11 +344,14 @@ class TestBailianEmbedSparse:
     def test_shares_encoder_with_fit(self, tmp_config):
         emb = self._build_helper()
         emb.fit_sparse(["alpha beta", "beta gamma"])
-        assert emb.sparse_encoder._fitted is True  # type: ignore[attr-defined]
-        assert emb.sparse_encoder.n_docs == 2
+        # 云端稀疏编码不需要本地拟合，缺字段应显式报错。
+        emb._call = MagicMock(return_value=_make_fake_response(200, [[0.1] * 4]))
+        with pytest.raises(EmbedderError, match="sparse"):
+            emb.embed_sparse("alpha")
 
     def _build_helper(self):
         from src.dao.emb.embedder import BailianEmbedder
+
         return BailianEmbedder(model="x", dimension=4, max_retries=1, timeout=1)
 
 
@@ -335,9 +359,11 @@ class TestBailianEmbedSparse:
 # LocalEmbedder — 缺失依赖路径
 # ---------------------------------------------------------------------------
 
+
 class TestLocalEmbedder:
     def test_missing_sentence_transformers_raises(self, tmp_config, monkeypatch):
         import src.dao.emb.embedder as emb_mod
+
         monkeypatch.setattr(emb_mod, "_HAS_SENTENCE_TRANSFORMERS", False)
         with pytest.raises(EmbedderError) as exc:
             emb_mod.LocalEmbedder(dense_model="x", dimension=4, bm25_language="zh")

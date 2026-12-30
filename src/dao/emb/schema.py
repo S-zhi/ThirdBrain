@@ -36,7 +36,7 @@ FIELD_DEPRECATED = "deprecated"
 FIELD_INGESTED_AT = "ingested_at"
 
 # 📦 载荷字段（不建索引，只在召回后塞进 Context Package）
-FIELD_API_NAME = "api_name"          # LLM 友好名（人类可读）
+FIELD_API_NAME = "api_name"  # LLM 友好名（人类可读）
 FIELD_DESCRIPTION = "description"
 FIELD_SIGNATURE = "signature"
 FIELD_PARAMETERS_MD = "parameters_md"
@@ -49,6 +49,7 @@ FIELD_DEPRECATION_NOTE = "deprecation_note"
 # ---------------------------------------------------------------------------
 # Schema 构造
 # ---------------------------------------------------------------------------
+
 
 def _build_scalar_fields() -> list[zvec.FieldSchema]:
     """构造所有 17 个标量字段。
@@ -114,14 +115,12 @@ def _build_scalar_fields() -> list[zvec.FieldSchema]:
             data_type=zvec.DataType.BOOL,
             index_param=zvec.InvertIndexParam(),
         ),
-
         # ===== 🕓 生命周期 =====
         zvec.FieldSchema(
             name=FIELD_INGESTED_AT,
             data_type=zvec.DataType.INT64,
             index_param=zvec.InvertIndexParam(enable_range_optimization=True),
         ),
-
         # ===== 📦 载荷字段（不建索引）=====
         zvec.FieldSchema(
             name=FIELD_API_NAME,

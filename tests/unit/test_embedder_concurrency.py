@@ -1,8 +1,6 @@
-import sys
 import threading
 import time
-from unittest.mock import MagicMock, patch
-import pytest
+
 from src.dao.emb.embedder import LocalEmbedder, TFIDFSparseEncoder
 
 
@@ -27,7 +25,9 @@ def test_local_embedder_ensure_model_concurrency(tmp_config, monkeypatch):
             return [0.1] * 384
 
     # Patch SentenceTransformer in embedder module
-    monkeypatch.setattr("src.dao.emb.embedder.SentenceTransformer", MockSentenceTransformer)
+    monkeypatch.setattr(
+        "src.dao.emb.embedder.SentenceTransformer", MockSentenceTransformer, raising=False
+    )
     monkeypatch.setattr("src.dao.emb.embedder._HAS_SENTENCE_TRANSFORMERS", True)
 
     embedder = LocalEmbedder(dense_model="mock-model", dimension=384)
@@ -72,7 +72,7 @@ def test_tfidf_sparse_encoder_concurrency():
             for _ in range(5):
                 encoder.fit(["hello world", "test corpus data", "concurrency test"])
                 time.sleep(0.01)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 收集子线程异常交由主线程断言
             errors.append(f"fit error: {e}")
 
     def worker_update():
@@ -80,7 +80,7 @@ def test_tfidf_sparse_encoder_concurrency():
             for _ in range(10):
                 encoder.update("concurrent update text")
                 time.sleep(0.01)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 收集子线程异常交由主线程断言
             errors.append(f"update error: {e}")
 
     def worker_encode():
@@ -88,7 +88,7 @@ def test_tfidf_sparse_encoder_concurrency():
             for _ in range(10):
                 encoder.encode("test query text")
                 time.sleep(0.01)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 收集子线程异常交由主线程断言
             errors.append(f"encode error: {e}")
 
     for _ in range(5):

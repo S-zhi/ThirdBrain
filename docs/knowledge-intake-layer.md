@@ -247,9 +247,7 @@ class KnowledgeIntakeRequest(GatewayModel):
     source_url: str | None = Field(default=None, max_length=4096)
     source_metadata: dict[str, object] = Field(default_factory=dict)
     metadata: dict[str, object] = Field(default_factory=dict)
-    publish: KnowledgeIntakePublishOptions = Field(
-        default_factory=KnowledgeIntakePublishOptions
-    )
+    publish: KnowledgeIntakePublishOptions = Field(default_factory=KnowledgeIntakePublishOptions)
 ```
 
 补充校验规则：
@@ -639,9 +637,7 @@ document_id
 再加入 section 内 segment index：
 
 ```python
-part_id = "part_" + sha256_text(
-    section_key + "\x1f" + str(segment_index)
-)[:32]
+part_id = "part_" + sha256_text(section_key + "\x1f" + str(segment_index))[:32]
 ```
 
 细则：

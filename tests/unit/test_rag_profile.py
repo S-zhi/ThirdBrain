@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+
 import pytest
 
 from src.rag import (
@@ -14,7 +16,7 @@ from src.rag import (
 
 
 @pytest.fixture(autouse=True)
-def reset_registry() -> None:
+def reset_registry() -> Iterator[None]:
     """隔离全局 profile 注册表与构造缓存。"""
     reset_rag_profile_registry()
     yield

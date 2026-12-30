@@ -1,5 +1,7 @@
 # 快速开始
 
+无需外部服务的演示可运行 `uv run python -m src.cli.demo --check` 和 `uv run python -m src.cli.demo`。以下步骤用于持久化部署，详见 [v1 交付说明](V1_DELIVERY.md)。
+
 本文帮助新用户在本地完成以下最短链路：
 
 ```text
@@ -11,21 +13,17 @@ DashScope Qwen 生成查询向量。
 
 ## 1. 环境要求
 
-- Python 3.14+
+- Python 3.14.x
 - [uv](https://docs.astral.sh/uv/)
 - MongoDB 8.x，或者可访问的 MongoDB Atlas
 - 阿里云百炼 DashScope API Key
 
-以下命令均在项目根目录执行：
-
-```bash
-cd /Users/wenzhengfeng/code/agent/ragWithColdApiDocument
-```
+以下命令均在项目根目录执行。
 
 ## 2. 安装依赖
 
 ```bash
-uv sync
+uv sync --locked
 ```
 
 项目默认配置位于 `config.yaml`：
@@ -55,6 +53,7 @@ cp .env.example .env
 编辑 `.env`，至少确认以下配置：
 
 ```ini
+KNOWLEDGE_API_KEY=请替换为随机服务密钥
 DASHSCOPE_API_KEY=你的百炼APIKey
 RAG_MONGO_URI=mongodb://127.0.0.1:27017
 RAG_MONGO_DATABASE=rag_cold_api
@@ -81,7 +80,7 @@ set +a
 ```bash
 docker run -d \
   --name rag-mongodb \
-  -p 27017:27017 \
+  -p 127.0.0.1:27017:27017 \
   -v rag-mongodb-data:/data/db \
   mongo:8.0
 ```
@@ -96,14 +95,7 @@ docker start rag-mongodb
 
 ## 5. 确认 Zvec 集合
 
-当前生产集合路径为：
-
-```text
-/Users/wenzhengfeng/code/agent/ragWithColdApiDocument/data/zvec_collections/ascendc_api
-```
-
-该集合当前保存 AscendC 910beta3 API 文档，包含 dense 2048 维语义向量和动态
-sparse 关键词向量。
+默认集合路径为 `./data/zvec_collections/ascendc_api`。仓库不含已生成的索引。首次运行请先按第 8 节将 `examples/demo.yaml` 写入默认集合，再启动服务。
 
 查询服务运行期间，不要同时在 Zvec Studio 中打开同一个集合。Studio 会持有
 `LOCK`，导致服务进程无法打开集合。不要手动删除 `LOCK` 文件，应先在 Studio
@@ -124,24 +116,25 @@ uv run uvicorn src.main:app --reload
 - OpenAPI JSON：<http://127.0.0.1:8000/openapi.json>
 
 服务启动时会连接 MongoDB，并根据 `RAG_MONGO_INIT_MODE=auto` 创建缺失的
-Collection 和索引。MongoDB 不可用时，服务会启动失败。
+Collection 和索引。MongoDB 不可用时，`/health` 显示 degraded，相关路由返回 503。
 
 ## 7. 查询一个 API
 
 ### 按名称精确查询
 
-下面的请求从 Zvec 查询 `ListTensorDesc`：
+下面的请求从 Zvec 查询 `CreateTensor`：
 
 ```bash
 curl -sS -X POST 'http://127.0.0.1:8000/api/v1/agent/query/once' \
+  -H "X-API-Key: $KNOWLEDGE_API_KEY" \
   -H 'Content-Type: application/json' \
   -d '{
-    "query": "ListTensorDesc",
+    "query": "CreateTensor",
     "query_type": "name",
     "top_k": 5,
     "filters": {
-      "namespace": "com.huawei.cann.ascendc.op.910beta3",
-      "version": "910beta3",
+      "namespace": "org.example.tensor.v1",
+      "version": "v1",
       "language": "cpp"
     }
   }'
@@ -154,14 +147,15 @@ curl -sS -X POST 'http://127.0.0.1:8000/api/v1/agent/query/once' \
 
 ```bash
 curl -sS -X POST 'http://127.0.0.1:8000/api/v1/agent/query/once' \
+  -H "X-API-Key: $KNOWLEDGE_API_KEY" \
   -H 'Content-Type: application/json' \
   -d '{
-    "query": "在kernel侧按索引获取数据地址和shape信息",
+    "query": "根据非空描述符创建张量",
     "query_type": "semantic",
     "top_k": 5,
     "filters": {
-      "namespace": "com.huawei.cann.ascendc.op.910beta3",
-      "version": "910beta3",
+      "namespace": "org.example.tensor.v1",
+      "version": "v1",
       "language": "cpp"
     }
   }'
@@ -175,16 +169,16 @@ curl -sS -X POST 'http://127.0.0.1:8000/api/v1/agent/query/once' \
 建议先 dry-run 检查转换结果：
 
 ```bash
-.venv/bin/python src/script/ingest.py \
-  ingest/output/Sub/SIMD_API/其他数据类型/ListTensorDesc.yaml \
+uv run python -m src.script.ingest \
+  examples/demo.yaml \
   --dry-run
 ```
 
 确认后正式写入默认集合：
 
 ```bash
-.venv/bin/python src/script/ingest.py \
-  ingest/output/Sub/SIMD_API/其他数据类型/ListTensorDesc.yaml \
+uv run python -m src.script.ingest \
+  examples/demo.yaml \
   --collection ascendc_api
 ```
 
@@ -235,15 +229,13 @@ set +a
 
 ### Studio 报 sparse `dimension=0` 校验错误
 
-Zvec 使用 `dimension=0` 表示动态 sparse vector，这是合法 Schema。当前项目虚拟
-环境已包含兼容修复；重新安装或升级 `zvec-studio` 可能覆盖该修复。详见项目根
-[README](../README.md#sparse-vector-兼容性)。
+Zvec 使用 `dimension=0` 表示动态 sparse vector。请选择支持该 Schema 的 Studio 版本。
 
 ### 查询接口返回 HTTP 503
 
 依次检查：
 
-1. MongoDB 是否可连接。
+1. 服务端是否设置了 `KNOWLEDGE_API_KEY`，MongoDB 是否可连接。
 2. `DASHSCOPE_API_KEY` 是否已加载到服务进程。
 3. Zvec Studio 是否占用了生产集合锁。
 4. 请求中的 `namespace` 和 `version` 是否与文档一致。

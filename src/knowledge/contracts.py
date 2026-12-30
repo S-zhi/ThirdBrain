@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Protocol
+from typing import Any, Protocol
 
 from src.knowledge.models import (
     ActiveArtifact,
@@ -28,7 +28,7 @@ class KnowledgeExtractor(Protocol):
 class KnowledgeIndexWriter(Protocol):
     """派生索引写入端口；索引失败不能回滚正式知识发布。"""
 
-    async def upsert(self, artifacts: tuple[ArtifactRevision, ...]) -> None:
+    async def upsert(self, artifacts: tuple[ArtifactRevision, ...]) -> dict[str, Any] | None:
         """将已发布的 active Artifact 更新到所有派生索引。"""
 
 

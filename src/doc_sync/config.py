@@ -6,9 +6,9 @@ import re
 from pathlib import Path
 from typing import Any, Literal, Self
 
+import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-import yaml
 from src.doc_sync.errors import SyncConfigError
 
 

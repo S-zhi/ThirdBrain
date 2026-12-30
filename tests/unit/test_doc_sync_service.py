@@ -37,6 +37,7 @@ class StaticAdapter(SourceAdapter):
 
     adapter_type = "unit-static-service"
     config_model = StaticOptions
+    options: StaticOptions
 
     def bootstrap(self, target_directory: Path) -> list[DocumentRef]:
         """静态测试来源不从目标目录发现引用。"""
@@ -338,14 +339,17 @@ def test_multiple_sources_keep_targets_and_states_isolated(tmp_path: Path) -> No
 
 class BatchStaticOptions(BaseModel):
     """定义批量测试来源的配置内容。"""
+
     model_config = ConfigDict(extra="forbid")
     docs: list[dict]
 
 
 class BatchStaticAdapter(SourceAdapter):
     """提供多文档的静态测试来源。"""
+
     adapter_type = "unit-batch-static"
     config_model = BatchStaticOptions
+    options: BatchStaticOptions
 
     def bootstrap(self, target_directory: Path) -> list[DocumentRef]:
         return []
@@ -416,9 +420,24 @@ def test_batching_execution_and_resume_from(tmp_path: Path) -> None:
                         "type": BatchStaticAdapter.adapter_type,
                         "options": {
                             "docs": [
-                                {"document_id": "doc-a", "title": "A", "body": "body-a", "uri": "memory://doc-a"},
-                                {"document_id": "doc-b", "title": "B", "body": "body-b", "uri": "memory://doc-b"},
-                                {"document_id": "doc-c", "title": "C", "body": "body-c", "uri": "memory://doc-c"},
+                                {
+                                    "document_id": "doc-a",
+                                    "title": "A",
+                                    "body": "body-a",
+                                    "uri": "memory://doc-a",
+                                },
+                                {
+                                    "document_id": "doc-b",
+                                    "title": "B",
+                                    "body": "body-b",
+                                    "uri": "memory://doc-b",
+                                },
+                                {
+                                    "document_id": "doc-c",
+                                    "title": "C",
+                                    "body": "body-c",
+                                    "uri": "memory://doc-c",
+                                },
                             ]
                         },
                     },
@@ -485,9 +504,10 @@ def test_cleanup_retention_cleans_rendered_html(tmp_path: Path) -> None:
     # 修改时间
     import os
     import time
+
     now = time.time()
     old_time = now - (10 * 24 * 3600)  # 10天前，超期
-    new_time = now - (2 * 24 * 3600)   # 2天前，未超期
+    new_time = now - (2 * 24 * 3600)  # 2天前，未超期
 
     os.utime(old_file, (old_time, old_time))
     os.utime(new_file, (new_time, new_time))

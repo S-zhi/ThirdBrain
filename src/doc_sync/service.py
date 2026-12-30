@@ -8,7 +8,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from uuid import uuid4
 
 from src.doc_sync.adapters import AdapterContext, AdapterFactory, SourceAdapter
@@ -172,7 +172,7 @@ class DocumentSyncService:
         else:
             proposed = adapter.propose_relative_path(document)
             if proposed is None:
-                proposed = Path("_unresolved") / f"{document.document_id}.md"
+                proposed = PurePosixPath("_unresolved") / f"{document.document_id}.md"
                 needs_classification = True
             proposed_path = safe_relative_path(str(proposed))
             candidate = resolve_under(target_directory, proposed_path.as_posix())
@@ -229,7 +229,6 @@ class DocumentSyncService:
                 "metadata": {**candidate.metadata, **current.metadata},
             }
         )
-
 
     async def _fetch_one_ref(
         self,
@@ -405,7 +404,7 @@ class DocumentSyncService:
         if old_state is None and target.exists():
             try:
                 local_text = target.read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError):
+            except OSError, UnicodeDecodeError:
                 local_text = ""
             if _legacy_equivalent(document.normalized_content, local_text):
                 operation = SyncOperation.UNCHANGED
@@ -695,7 +694,7 @@ class DocumentSyncService:
                     actions.append(action)
             documents.append(manifest)
         for document_id, (ref, status_code) in sorted(missing.items()):
-            manifest, next_state = self._missing_document(
+            manifest, missing_state = self._missing_document(
                 source,
                 adapter,
                 ref,
@@ -703,8 +702,8 @@ class DocumentSyncService:
                 status_code,
             )
             documents.append(manifest)
-            if next_state is not None:
-                state_entries[document_id] = next_state
+            if missing_state is not None:
+                state_entries[document_id] = missing_state
         for document_id, (ref, error) in sorted(failed.items()):
             relative_path = (
                 old_entries[document_id].relative_path

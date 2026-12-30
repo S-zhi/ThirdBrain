@@ -13,19 +13,18 @@ import sys
 from pathlib import Path
 
 # 将项目根目录加入 sys.path，确保模块间导入正确
-PROJECT_DIR = Path(__file__).parent.resolve()
+PROJECT_DIR = Path(__file__).resolve().parents[3]
 if str(PROJECT_DIR) not in sys.path:
     sys.path.insert(0, str(PROJECT_DIR))
 
-from pipeline import run_pipeline
-
-from config import (
+from benchmark.generate.generate_isok_data.config import (
     DEFAULT_DOCS_DIR,
     DEFAULT_OUTPUT,
     DEFAULT_QUESTION_COUNT,
     LLM_BASE_URL,
     LLM_MODEL_NAME,
 )
+from benchmark.generate.generate_isok_data.pipeline import run_pipeline
 
 
 def parse_args() -> argparse.Namespace:
@@ -129,7 +128,7 @@ def main() -> None:
         print(f"总记录数: {len(records)}")
 
         # 标签分布
-        tag_counts = {}
+        tag_counts: dict[str, int] = {}
         for r in records:
             tag_counts[r.tag] = tag_counts.get(r.tag, 0) + 1
         print("标签分布:")
@@ -137,7 +136,7 @@ def main() -> None:
             print(f"  {tag}: {count}")
 
         # 选取模式分布
-        mode_counts = {}
+        mode_counts: dict[str, int] = {}
         for r in records:
             mode_counts[r.selection_mode] = mode_counts.get(r.selection_mode, 0) + 1
         print("选取模式分布:")

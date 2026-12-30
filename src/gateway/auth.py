@@ -27,7 +27,7 @@ def require_service_auth(
     if authorization and authorization.startswith("Bearer "):
         bearer = authorization.removeprefix("Bearer ").strip()
     candidate = (x_api_key or bearer).strip()
-    if not candidate or not secrets.compare_digest(candidate, expected):
+    if not candidate or not secrets.compare_digest(candidate.encode(), expected.encode()):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid service credentials",
@@ -50,7 +50,7 @@ def require_agent_platform_auth(
             detail="Agent Platform authentication is not configured",
         )
     candidate = (x_agent_platform_key or "").strip()
-    if not candidate or not secrets.compare_digest(candidate, expected):
+    if not candidate or not secrets.compare_digest(candidate.encode(), expected.encode()):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid Agent Platform credentials",

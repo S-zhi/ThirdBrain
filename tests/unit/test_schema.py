@@ -1,9 +1,7 @@
 """schema.py 单元测试（构造 + 字段定义）。"""
-import pytest
 
 import zvec
 
-import config as cfg
 from src.dao.emb.schema import (
     FIELD_API_ID,
     FIELD_API_NAME,
@@ -27,14 +25,25 @@ from src.dao.emb.schema import (
     get_collection_schema,
 )
 
-
 # 17 字段常量必须全在
 ALL_FIELDS = {
-    FIELD_NAMESPACE, FIELD_API_ID, FIELD_NAME, FIELD_API_NAME, FIELD_VERSION,
-    FIELD_KIND, FIELD_LANGUAGE, FIELD_VERSION_SUPPORT, FIELD_DEPRECATED,
+    FIELD_NAMESPACE,
+    FIELD_API_ID,
+    FIELD_NAME,
+    FIELD_API_NAME,
+    FIELD_VERSION,
+    FIELD_KIND,
+    FIELD_LANGUAGE,
+    FIELD_VERSION_SUPPORT,
+    FIELD_DEPRECATED,
     FIELD_INGESTED_AT,
-    FIELD_DESCRIPTION, FIELD_SIGNATURE, FIELD_PARAMETERS_MD, FIELD_RETURNS_JSON,
-    FIELD_EXAMPLES, FIELD_SOURCE_MARKDOWN, FIELD_DEPRECATION_NOTE,
+    FIELD_DESCRIPTION,
+    FIELD_SIGNATURE,
+    FIELD_PARAMETERS_MD,
+    FIELD_RETURNS_JSON,
+    FIELD_EXAMPLES,
+    FIELD_SOURCE_MARKDOWN,
+    FIELD_DEPRECATION_NOTE,
 }
 
 
@@ -48,6 +57,7 @@ class TestFieldConstants:
 
     def test_field_names_are_lowercase_snake_case(self):
         import re
+
         for name in ALL_FIELDS:
             assert re.match(r"^[a-z][a-z0-9_]*$", name), f"bad name: {name}"
 
@@ -88,8 +98,14 @@ class TestSchemaConstruction:
         s = get_collection_schema()
         # 元信息字段都应该有 InvertIndexParam
         indexed_names = {
-            FIELD_NAMESPACE, FIELD_API_ID, FIELD_NAME, FIELD_VERSION, FIELD_KIND,
-            FIELD_LANGUAGE, FIELD_DEPRECATED, FIELD_INGESTED_AT,
+            FIELD_NAMESPACE,
+            FIELD_API_ID,
+            FIELD_NAME,
+            FIELD_VERSION,
+            FIELD_KIND,
+            FIELD_LANGUAGE,
+            FIELD_DEPRECATED,
+            FIELD_INGESTED_AT,
         }
         for f in s.fields:
             if f.name in indexed_names:
@@ -99,9 +115,14 @@ class TestSchemaConstruction:
         s = get_collection_schema()
         # 载荷字段不应该建索引
         unindexed_names = {
-            FIELD_API_NAME, FIELD_DESCRIPTION, FIELD_SIGNATURE,
-            FIELD_PARAMETERS_MD, FIELD_RETURNS_JSON, FIELD_EXAMPLES,
-            FIELD_SOURCE_MARKDOWN, FIELD_DEPRECATION_NOTE,
+            FIELD_API_NAME,
+            FIELD_DESCRIPTION,
+            FIELD_SIGNATURE,
+            FIELD_PARAMETERS_MD,
+            FIELD_RETURNS_JSON,
+            FIELD_EXAMPLES,
+            FIELD_SOURCE_MARKDOWN,
+            FIELD_DEPRECATION_NOTE,
         }
         for f in s.fields:
             if f.name in unindexed_names:

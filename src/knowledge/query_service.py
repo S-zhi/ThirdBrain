@@ -159,14 +159,14 @@ class KnowledgeQueryService:
 
         started = perf_counter()
         reader_limit = min(max(options.top_k * 2, options.top_k), 50)
-        artifact_outcome = await asyncio.gather(
+        artifact_outcomes = await asyncio.gather(
             asyncio.wait_for(
                 self._artifact_reader.search(normalized_query, options, limit=reader_limit),
                 timeout=READER_TIMEOUT_SECONDS,
             ),
             return_exceptions=True,
         )
-        artifact_outcome = artifact_outcome[0]
+        artifact_outcome = artifact_outcomes[0]
         if isinstance(artifact_outcome, BaseException):
             if not isinstance(artifact_outcome, Exception):
                 raise artifact_outcome

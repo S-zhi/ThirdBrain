@@ -152,3 +152,13 @@ textarea:focus { border-bottom-color: var(--signal); }
 @media (prefers-reduced-motion: reduce) {
   *,*::before,*::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+.access-row { display: flex; align-items: start; gap: 1rem; margin-bottom: .8rem; font: 600 .76rem/1.5 var(--mono); }
+.access-row input { display: block; width: 100%; min-width: 0; border: 1px solid var(--quiet); background: transparent; color: var(--ink); padding: .45rem; font: inherit; }
+.access-row details { flex: none; max-width: 55%; }
+.access-row summary { padding: .45rem 0; cursor: pointer; }
+.access-row label { display: block; margin-bottom: .4rem; }
+@media (max-width: 600px) {
+  .access-row { display: block; }
+  .access-row details { max-width: 100%; }
+}

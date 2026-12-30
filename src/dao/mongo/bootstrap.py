@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from typing import Any
 
 from pymongo import ASCENDING, DESCENDING
@@ -343,14 +344,14 @@ class MongoBootstrap:
         SON / OrderedDict；这里统一成 list of tuple 后比较。
         """
         if a is None or b is None:
-            return a == b
+            return a is b
         # pymongo 1.x / 4.x 返回格式可能略有不同，统一转 list of tuple。
         a_pairs = [(k, v) for k, v in (a.items() if isinstance(a, dict) else a)]
         b_pairs = [(k, v) for k, v in (b.items() if isinstance(b, dict) else b)]
         return a_pairs == b_pairs
 
     @staticmethod
-    def _index_options_match(existing: dict[str, Any], expected: dict[str, Any]) -> bool:
+    def _index_options_match(existing: Mapping[str, Any], expected: dict[str, Any]) -> bool:
         """比较索引 options 是否一致。
 
         覆盖 MongoDB ``createIndex`` 实际校验的全部选项（按 server 文档）：
@@ -432,7 +433,7 @@ class MongoBootstrap:
         if not isinstance(opts, dict):
             try:
                 return {k: opts[k] for k in keys}
-            except Exception:
+            except TypeError, KeyError:
                 return {}
         return {k: opts.get(k) for k in keys}
 
@@ -485,6 +486,4 @@ class MongoBootstrap:
         existing = {idx["name"]: idx async for idx in existing_iter}
         missing = [idx["name"] for idx in indexes if idx["name"] not in existing]
         if missing:
-            raise RuntimeError(
-                f"validate mode: {collection_name} missing indexes: {missing}"
-            )
+            raise RuntimeError(f"validate mode: {collection_name} missing indexes: {missing}")

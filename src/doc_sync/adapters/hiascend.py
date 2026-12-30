@@ -11,7 +11,8 @@ from pathlib import Path, PurePosixPath
 from typing import Literal, Self
 from urllib.parse import quote, unquote, urljoin, urlparse, urlunparse
 
-from bs4 import BeautifulSoup, NavigableString, Tag
+from bs4 import BeautifulSoup, Tag
+from bs4.element import NavigableString
 from markdownify import markdownify
 from playwright.async_api import Browser, BrowserContext, Playwright, async_playwright
 from playwright.async_api import Error as PlaywrightError
@@ -189,6 +190,7 @@ class HiascendSourceAdapter(HttpDocumentSourceAdapter):
 
     adapter_type = "hiascend"
     config_model = HiascendAdapterConfig
+    options: HiascendAdapterConfig
 
     def __init__(self, source_id: str, options: HiascendAdapterConfig) -> None:
         """缓存正则和 allowlist，供高频 URI 校验复用。"""
@@ -432,14 +434,14 @@ class HiascendSourceAdapter(HttpDocumentSourceAdapter):
                 last_error = str(exc)
             except PlaywrightError as exc:
                 last_error = f"{type(exc).__name__}: {exc}"
-                if browser_config.fallback_to_http and context.http is not None and _is_selector_timeout(
-                    exc
+                if (
+                    browser_config.fallback_to_http
+                    and context.http is not None
+                    and _is_selector_timeout(exc)
                 ):
                     break
             if attempt + 1 < browser_config.retry_attempts:
-                await asyncio.sleep(
-                    browser_config.retry_initial_backoff_seconds * (2**attempt)
-                )
+                await asyncio.sleep(browser_config.retry_initial_backoff_seconds * (2**attempt))
         if browser_config.fallback_to_http and context.http is not None:
             try:
                 return await self._fetch_http_fallback(ref, context, last_error)
@@ -449,11 +451,10 @@ class HiascendSourceAdapter(HttpDocumentSourceAdapter):
                     f"HTTP 降级也失败: {exc}"
                 ) from exc
         raise AdapterError(
-            f"动态 HTML 下载失败；已重试 {browser_config.retry_attempts} 次: "
-            f"{last_error}"
+            f"动态 HTML 下载失败；已重试 {browser_config.retry_attempts} 次: {last_error}"
         )
 
-    def _base_metadata(self) -> dict[str, str]:
+    def _base_metadata(self) -> dict[str, object]:
         """构造只进入 metadata 的昇腾来源专属公共字段。"""
         return {
             "product": self.options.product,
@@ -650,7 +651,8 @@ class HiascendSourceAdapter(HttpDocumentSourceAdapter):
             src = str(image.get("src") or "")
             image["src"] = urljoin(image_base_uri, src)
         for tag in fragment.find_all(True):
-            allowed: dict[str, object] = {}
+            allowed = tag.attrs.copy()
+            allowed.clear()
             for attribute in ("href", "src", "alt", "title"):
                 if tag.has_attr(attribute):
                     allowed[attribute] = tag.attrs[attribute]
@@ -704,7 +706,7 @@ class HiascendSourceAdapter(HttpDocumentSourceAdapter):
 
         # 1. 优先根据 data-item 属性精确匹配 page_id
         for article in candidates:
-            node = article
+            node: Tag | None = article
             data_item = None
             while node:
                 if isinstance(node, Tag) and node.has_attr("data-item"):
@@ -774,7 +776,7 @@ class HiascendSourceAdapter(HttpDocumentSourceAdapter):
             "---\n\n"
             f"{body_markdown}"
         )
-        metadata = {
+        metadata: dict[str, object] = {
             **self._base_metadata(),
             "page_id": self._page_id(canonical_uri),
             "node_id": external_id,

@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import ClassVar
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -24,20 +25,20 @@ from src.dao.emb.indexer import (
     collection_path,
     delete_batch,
     delete_doc,
-    open_collection,
-    open_or_create_collection,
     insert_batch,
     insert_doc,
+    open_collection,
+    open_or_create_collection,
 )
 from src.dao.emb.schema import (
     FIELD_DENSE_EMBEDDING,
     FIELD_SPARSE_EMBEDDING,
 )
 
-
 # ---------------------------------------------------------------------------
 # collection_path
 # ---------------------------------------------------------------------------
+
 
 class TestCollectionPath:
     def test_default_uses_config(self, use_tmp_config):
@@ -54,7 +55,9 @@ class TestCollectionPath:
 
     def test_resolves_user_path(self, use_tmp_config, tmp_path, monkeypatch):
         from dataclasses import replace
+
         import config
+
         # collection_path 包含 "~" → expanduser
         monkeypatch.setenv("HOME", str(tmp_path))
         new_zvec = replace(config._config.zvec, collection_path="~/my_zvec")
@@ -67,6 +70,7 @@ class TestCollectionPath:
 # ---------------------------------------------------------------------------
 # _attach_vectors
 # ---------------------------------------------------------------------------
+
 
 class FakeEmbedder:
     def __init__(self, dense=None, sparse=None, dense_exc=None, sparse_exc=None):
@@ -178,6 +182,7 @@ class TestAttachVectors:
 # insert_doc / insert_batch
 # ---------------------------------------------------------------------------
 
+
 class FakeCollection:
     """最小 zvec.Collection 替身：upsert / delete 都记下来。"""
 
@@ -190,6 +195,7 @@ class FakeCollection:
         if doc.id in self._fail:
             raise RuntimeError(f"upsert failed: {doc.id}")
         self.upserted.append(doc)
+        return zvec.Status.OK()
 
     def delete(self, ids):
         if isinstance(ids, str):
@@ -275,6 +281,7 @@ class TestInsertBatch:
 # delete_doc / delete_batch
 # ---------------------------------------------------------------------------
 
+
 class TestDelete:
     def test_single(self):
         coll = FakeCollection()
@@ -300,6 +307,7 @@ class TestDelete:
 # open_collection / open_or_create_collection
 # ---------------------------------------------------------------------------
 
+
 class TestOpenCollection:
     def test_missing_path_raises(self, use_tmp_config):
         # tmp_config 指向的路径还不存在
@@ -310,14 +318,13 @@ class TestOpenCollection:
 
 class TestOpenOrCreate:
     def test_existing_path_opens(self, use_tmp_config, tmp_path, monkeypatch):
-        from dataclasses import replace
-        import config
         # 模拟已有 collection 目录
         existing = Path(collection_path())
         existing.mkdir(parents=True, exist_ok=True)
         # 让 zvec.open 返回一个假对象
         fake_coll = MagicMock()
         from src.dao.emb.schema import get_collection_schema
+
         fake_coll.schema = get_collection_schema()
         with patch("src.dao.emb.indexer.zvec.open", return_value=fake_coll) as mock_open:
             coll = open_or_create_collection()
@@ -328,8 +335,6 @@ class TestOpenOrCreate:
         assert kwargs["path"].endswith("unit_test")
 
     def test_existing_path_but_open_fails(self, use_tmp_config, tmp_path):
-        from dataclasses import replace
-        import config
         existing = Path(collection_path())
         existing.mkdir(parents=True, exist_ok=True)
         with patch("src.dao.emb.indexer.zvec.open", side_effect=RuntimeError("corrupted")):
@@ -339,7 +344,9 @@ class TestOpenOrCreate:
 
     def test_missing_path_creates(self, use_tmp_config):
         fake_coll = MagicMock()
-        with patch("src.dao.emb.indexer.zvec.create_and_open", return_value=fake_coll) as mock_create:
+        with patch(
+            "src.dao.emb.indexer.zvec.create_and_open", return_value=fake_coll
+        ) as mock_create:
             coll = open_or_create_collection()
         assert coll is fake_coll
         mock_create.assert_called_once()
@@ -349,12 +356,13 @@ class TestOpenOrCreate:
 # wait_for_index_ready
 # ---------------------------------------------------------------------------
 
+
 class TestWaitForIndexReady:
     def test_ready_immediately(self):
         from src.dao.emb import wait_for_index_ready
 
         class MockStats:
-            index_completeness = {"dense": 1.0, "sparse": 1.0}
+            index_completeness: ClassVar[dict[str, float]] = {"dense": 1.0, "sparse": 1.0}
 
         coll = MagicMock()
         coll.stats = MockStats()
@@ -362,14 +370,15 @@ class TestWaitForIndexReady:
         assert wait_for_index_ready(coll, timeout=1.0) is True
 
     def test_ready_after_retry(self):
-        from src.dao.emb import wait_for_index_ready
         from unittest.mock import PropertyMock
 
+        from src.dao.emb import wait_for_index_ready
+
         class MockStats1:
-            index_completeness = {"dense": 0.5, "sparse": 1.0}
+            index_completeness: ClassVar[dict[str, float]] = {"dense": 0.5, "sparse": 1.0}
 
         class MockStats2:
-            index_completeness = {"dense": 1.0, "sparse": 1.0}
+            index_completeness: ClassVar[dict[str, float]] = {"dense": 1.0, "sparse": 1.0}
 
         coll = MagicMock()
         # Mocking property 'stats' to return MockStats1 then MockStats2
@@ -384,18 +393,19 @@ class TestWaitForIndexReady:
         from src.dao.emb import wait_for_index_ready
 
         class MockStats:
-            index_completeness = {"dense": 0.5, "sparse": 1.0}
+            index_completeness: ClassVar[dict[str, float]] = {"dense": 0.5, "sparse": 1.0}
 
         coll = MagicMock()
         coll.stats = MockStats()
 
-        with patch("time.sleep") as mock_sleep:
+        with patch("time.sleep"):
             # wait_for_index_ready should timeout and return False
             assert wait_for_index_ready(coll, timeout=0.1) is False
 
     def test_exception_on_stats_returns_false(self):
-        from src.dao.emb import wait_for_index_ready
         from unittest.mock import PropertyMock
+
+        from src.dao.emb import wait_for_index_ready
 
         coll = MagicMock()
         type(coll).stats = PropertyMock(side_effect=RuntimeError("zvec connection error"))
@@ -406,7 +416,7 @@ class TestWaitForIndexReady:
         from src.dao.emb import wait_for_index_ready
 
         class MockStats:
-            index_completeness = {}
+            index_completeness: ClassVar[dict[str, float]] = {}
 
         coll = MagicMock()
         coll.stats = MockStats()
@@ -423,3 +433,26 @@ class TestWaitForIndexReady:
         coll.stats = MockStats()
 
         assert wait_for_index_ready(coll, timeout=1.0) is True
+
+
+def test_failed_status_is_not_an_insert(make_zvec_doc):
+    from unittest.mock import MagicMock, patch
+
+    from src.dao.emb import SearchError, insert, insert_many
+
+    coll = MagicMock()
+    coll.upsert.return_value = zvec.Status.InvalidArgument("bad vector")
+    doc = make_zvec_doc(doc_id="ns.op.bad")
+    with pytest.raises(SearchError, match="bad vector"):
+        insert_doc(coll, doc, FakeEmbedder())
+    result = insert_batch(coll, [doc], FakeEmbedder())
+    assert result["fail"] == 1 and result["ok"] == 0
+    with patch("src.dao.emb.director.CollectionSession") as session:
+        session.return_value.__enter__.return_value = coll
+        item = MagicMock(doc_id=doc.id)
+        item.to_zvec.return_value = doc
+        with pytest.raises(SearchError, match="bad vector"):
+            insert("test", item)
+        batch = insert_many("test", [item])
+        assert batch["fail"] == 1 and batch["ok"] == 0
+        assert batch["errors"][0][0] == doc.id

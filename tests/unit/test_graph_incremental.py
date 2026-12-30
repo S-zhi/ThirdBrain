@@ -988,3 +988,25 @@ class TestBatchedExport:
         """默认 batch_size = 1000，序列化时间通常 < 100ms。"""
 
         assert DEFAULT_BATCH_SIZE == 1000
+
+
+async def test_export_ignores_stale_zero_count(monkeypatch: pytest.MonkeyPatch) -> None:
+    from unittest.mock import AsyncMock
+
+    store = InMemoryRelationGraphStore()
+    count = AsyncMock(return_value=0)
+    monkeypatch.setattr(store, "count_edges", count)
+    store.seed([_build_edge(ID_A, "A", ID_B, "B"), _build_edge(ID_B, "B", ID_C, "C")])
+    batches = [
+        b async for b in iter_graph_export_batches(store, WIKI_ID, NAMESPACE, VERSION, batch_size=1)
+    ]
+    assert [b.is_last for b in batches] == [False, True]
+    count.assert_not_awaited()
+
+
+async def test_full_build_counts_relations(art_b: ActiveArtifact) -> None:
+    repo = InMemoryKnowledgeRepository([_a_with_rel(art_b.draft.canonical_name), art_b])
+    builder = RelationGraphBuilder(repo)  # type: ignore[arg-type]
+    edges, stats = await builder.build_for_scope(WIKI_ID, NAMESPACE, VERSION)
+    assert stats.relations_seen == 1
+    assert stats.relations_kept == len(edges) == 1
