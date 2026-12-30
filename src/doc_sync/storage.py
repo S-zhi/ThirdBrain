@@ -27,6 +27,25 @@ except ImportError:  # pragma: no cover
     fcntl = None  # type: ignore[assignment]
 
 
+def _copy_atomic(
+    source: Path, destination: Path, run_id: str, *, expected_hash: str | None = None
+) -> None:
+    """在同步锁内使用固定临时名，恢复时清理上次中断的副本。"""
+    token = hashlib.sha256(f"{run_id}/{destination.name}".encode()).hexdigest()
+    temporary = destination.with_name(f".sync-{token}.tmp")
+    temporary.unlink(missing_ok=True)
+    try:
+        if expected_hash is None:
+            shutil.copy2(source, temporary)
+        else:
+            shutil.copyfile(source, temporary)
+            if _sha256_file(temporary) != expected_hash:
+                raise ResumeError(f"staging 内容与 journal 不符: {source}")
+        os.replace(temporary, destination)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def write_text_atomic(path: Path, content: str) -> None:
     """使用同目录临时文件和 os.replace 原子写入文本。"""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -234,12 +253,15 @@ class SyncStorage:
             if not backup.is_relative_to((self.backup_directory / run_id).resolve()):
                 raise PathSafetyError(f"备份路径不属于当前 run: {backup}")
             backup.parent.mkdir(parents=True, exist_ok=True)
-            if not backup.exists():
-                shutil.copy2(target, backup)
+            if backup.exists():
+                # 用内容摘要保留同一 run 内更早的备份，重复恢复不会重复归档。
+                digest = _sha256_file(backup)
+                if digest != _sha256_file(target):
+                    history = backup.with_name(f"{backup.name}.{digest}")
+                    _copy_atomic(backup, history, run_id)
+            _copy_atomic(target, backup, run_id)
         target.parent.mkdir(parents=True, exist_ok=True)
-        temporary = target.parent / f".{target.name}.{run_id}.tmp"
-        shutil.copyfile(staging, temporary)
-        os.replace(temporary, target)
+        _copy_atomic(staging, target, run_id, expected_hash=action.state_entry.file_hash)
 
     def write_manifest(self, manifest: RunManifest) -> Path:
         """保存按 run 分区的 manifest 并更新 latest.json。"""

@@ -121,6 +121,20 @@ class RedisDatabase:
             )
             return None
 
+    async def incr_pipeline(self, keys: list[str]) -> int:
+        """单次发送多个独立 INCR，单条失败时只统计成功的命令。"""
+        if not keys or not self._can_run():
+            return 0
+        try:
+            async with self.client.pipeline(transaction=False) as pipe:
+                for key in keys:
+                    pipe.incrby(key, 1)
+                replies = await pipe.execute(raise_on_error=False)
+            return sum(isinstance(reply, int) for reply in replies)
+        except (RedisError, OSError) as error:
+            logger.warning("redis.pipeline_failed error_type=%s", type(error).__name__)
+            return 0
+
     async def mget_int(self, keys: list[str]) -> list[int | None]:
         """批量 GET。缺失或失败对应位置返回 None。
 

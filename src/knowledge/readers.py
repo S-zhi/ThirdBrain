@@ -25,11 +25,14 @@ from src.knowledge.query_contracts import (
 )
 from src.knowledge.zvec_index import (
     DEFAULT_KNOWLEDGE_COLLECTION,
+    FIELD_ARTIFACT_ID,
     FIELD_CANONICAL_NAME,
     FIELD_NAMESPACE,
     FIELD_STATUS,
     FIELD_VERSION,
     FIELD_WIKI_ID,
+    get_knowledge_collection_schema,
+    publication_lock,
 )
 
 
@@ -152,6 +155,9 @@ def _raw_vector_hits(
         else:
             artifact_id = getattr(value, "id", None)
             score = getattr(value, "score", 0.0) or 0.0
+        fields = value.get("fields") if isinstance(value, dict) else getattr(value, "fields", None)
+        if isinstance(fields, dict):
+            artifact_id = fields.get(FIELD_ARTIFACT_ID, artifact_id)
         if artifact_id:
             hits.append(
                 ArtifactVectorHit(
@@ -195,12 +201,20 @@ class ZvecArtifactVectorRetriever:
             identity_filter = (
                 f"{FIELD_CANONICAL_NAME} = '{_esc_filter(query.strip())}' AND {scope_filter}"
             )
-            with CollectionSession(self._collection_name, read_only=True) as collection:
+            dense_vector = embedder.embed_dense(query, mode="query")
+            sparse_vector = embedder.embed_sparse(query, mode="query")
+            with (
+                publication_lock,
+                CollectionSession(
+                    self._collection_name,
+                    read_only=True,
+                    schema=get_knowledge_collection_schema(self._collection_name),
+                ) as collection,
+            ):
                 exact = _raw_vector_hits(
                     collection.query(filter=identity_filter, topk=limit),
                     RetrievalChannel.EXACT,
                 )
-                dense_vector = embedder.embed_dense(query, mode="query")
                 dense = _raw_vector_hits(
                     collection.query(
                         queries=zvec.Query(
@@ -212,7 +226,6 @@ class ZvecArtifactVectorRetriever:
                     ),
                     RetrievalChannel.DENSE,
                 )
-                sparse_vector = embedder.embed_sparse(query, mode="query")
                 sparse = (
                     _raw_vector_hits(
                         collection.query(

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -515,7 +515,14 @@ def delete_batch(coll: zvec.Collection, doc_ids: Iterable[str]) -> dict[str, Any
 # ---------------------------------------------------------------------------
 
 
-def fetch_doc(coll: zvec.Collection, doc_id: str) -> Any:
+def _fetched_docs(raw: Any) -> dict[str, Any]:
+    """兼容不同版本的映射、文档列表及空结果。"""
+    if isinstance(raw, Mapping):
+        return dict(raw)
+    return {doc.id: doc for doc in raw or () if doc is not None}
+
+
+def fetch_doc(coll: zvec.Collection, doc_id: str, *, include_vector: bool = True) -> Any:
     """按 id 查单条 doc（直接 lookup，无搜索/打分，无向量距离计算）。
 
     Returns:
@@ -526,14 +533,12 @@ def fetch_doc(coll: zvec.Collection, doc_id: str) -> Any:
         - 用 ``doc.fields["xxx"]`` 或 ``getattr(doc, "xxx", default)``；
         - **不要**当 dict 用（``doc["namespace"]`` 会爆）。
     """
-    raw = coll.fetch(ids=doc_id, include_vector=True)
-    if not raw:
-        return None
-    # zvec 0.6 fetch 返回 dict[str, Doc-like]
-    return raw.get(doc_id)
+    return _fetched_docs(coll.fetch(ids=doc_id, include_vector=include_vector)).get(doc_id)
 
 
-def fetch_batch(coll: zvec.Collection, doc_ids: Iterable[str]) -> dict[str, Any]:
+def fetch_batch(
+    coll: zvec.Collection, doc_ids: Iterable[str], *, include_vector: bool = True
+) -> dict[str, Any]:
     """批量 fetch。返回 ``{doc_id: Doc-like}``，不存在的 id 静默忽略（Zvec 语义）。
 
     提示：如果 ``doc_ids`` 很长，分批传（建议每批 ≤ 1000）以免一次性 IO 太大；
@@ -542,7 +547,7 @@ def fetch_batch(coll: zvec.Collection, doc_ids: Iterable[str]) -> dict[str, Any]
     ids = list(doc_ids)
     if not ids:
         return {}
-    return dict(coll.fetch(ids=ids, include_vector=True))
+    return _fetched_docs(coll.fetch(ids=ids, include_vector=include_vector))
 
 
 def count_docs(coll: zvec.Collection) -> int:

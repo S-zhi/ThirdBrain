@@ -230,9 +230,24 @@ class YamlImportService:
     async def import_batch(
         self,
         commands: Sequence[YamlImportCommand],
+        *,
+        max_concurrency: int = 8,
     ) -> BatchYamlImportResult:
-        """按请求顺序批量导入，并将每个文件的失败限制在单项内。"""
-        results = tuple([await self._import_one(command) for command in commands])
+        """并发导入不同文件，重复路径按输入顺序处理。"""
+        if max_concurrency < 1:
+            raise ValueError("max_concurrency 必须为正数")
+        slots = asyncio.Semaphore(max_concurrency)
+        locks: dict[tuple[str, str], asyncio.Lock] = {}
+
+        async def run(command: YamlImportCommand) -> YamlImportItemResult:
+            key = (command.collection, command.file_path)
+            async with locks.setdefault(key, asyncio.Lock()), slots:
+                try:
+                    return await self._import_one(command)
+                except Exception:  # noqa: BLE001 - 隔离单项意外错误
+                    return self._failed_result(command, code="UNEXPECTED_ERROR", message="导入失败")
+
+        results = tuple(await asyncio.gather(*(run(command) for command in commands)))
         failed_count = sum(result.status == YamlImportItemStatus.FAILED for result in results)
         duplicate_count = sum(result.status == YamlImportItemStatus.DUPLICATE for result in results)
         succeeded_count = len(results) - failed_count

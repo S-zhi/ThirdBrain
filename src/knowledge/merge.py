@@ -13,6 +13,8 @@ from src.knowledge.models import (
     ArtifactDraft,
     ArtifactStatus,
     ChangeAction,
+    Confidence,
+    EvidenceRef,
     KnowledgeClaim,
     MergeAction,
 )
@@ -36,37 +38,34 @@ def _ordered_unique(values: tuple[str, ...], extra: tuple[str, ...]) -> tuple[st
     return tuple(dict.fromkeys((*values, *extra)))
 
 
-def _claim_key(claim: KnowledgeClaim) -> tuple[object, ...]:
-    """为 Claim 建立含 provenance 的去重键，避免仅按文案误合并。"""
-
-    evidence = tuple(
-        (
-            item.rag_collection_id,
-            item.document_id,
-            item.part_id,
-            item.content_hash,
-            item.char_start,
-            item.char_end,
-        )
-        for item in claim.evidence
-    )
-    return (claim.text, claim.confidence, evidence)
-
-
 def _merge_claims(
     current: tuple[KnowledgeClaim, ...],
     incoming: tuple[KnowledgeClaim, ...],
 ) -> tuple[KnowledgeClaim, ...]:
-    """合并同一规范 Artifact 的 Claim，保留旧的来源事实。"""
-
-    seen: set[tuple[object, ...]] = set()
-    merged: list[KnowledgeClaim] = []
+    """同一 Artifact 内按原文合并，证据按来源位置去重，置信度取最高值。"""
+    rank = {Confidence.LOW: 0, Confidence.MEDIUM: 1, Confidence.HIGH: 2}
+    best: dict[str, KnowledgeClaim] = {}
+    evidence: dict[str, dict[tuple[object, ...], EvidenceRef]] = {}
     for claim in (*current, *incoming):
-        key = _claim_key(claim)
-        if key not in seen:
-            seen.add(key)
-            merged.append(claim)
-    return tuple(merged)
+        if claim.text not in best or rank[claim.confidence] > rank[best[claim.text].confidence]:
+            best[claim.text] = claim
+        refs = evidence.setdefault(claim.text, {})
+        for ref in claim.evidence:
+            key = (
+                ref.rag_collection_id,
+                ref.namespace,
+                ref.version,
+                ref.document_id,
+                ref.part_id,
+                ref.content_hash,
+                ref.char_start,
+                ref.char_end,
+            )
+            refs.setdefault(key, ref)
+    return tuple(
+        claim.model_copy(update={"evidence": tuple(evidence[text].values())})
+        for text, claim in best.items()
+    )
 
 
 def _merge_draft(current: ArtifactDraft, incoming: ArtifactDraft) -> ArtifactDraft:

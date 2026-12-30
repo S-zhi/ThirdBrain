@@ -19,6 +19,7 @@ from src.dao.emb import (
     SearchResult,
     build_embedder,
 )
+from src.dao.emb.embedder import SharedEmbedder
 from src.dao.mongo import (
     QueryDocumentSnapshot,
     QueryExecutionStatus,
@@ -192,7 +193,11 @@ class ZvecAgentQueryRetriever:
     ) -> None:
         """注入固定 collection 与按需创建的 embedder 工厂。"""
         self._collection_name = collection_name
-        self._embedder_factory = embedder_factory
+        self._embedder = (
+            embedder_factory
+            if isinstance(embedder_factory, SharedEmbedder)
+            else SharedEmbedder(embedder_factory)
+        )
         self._profile = profile or get_rag_profile()
 
     @staticmethod
@@ -213,17 +218,16 @@ class ZvecAgentQueryRetriever:
             return self._profile.search_exact(collection, self._to_search_query(command))
 
     def query_semantic(self, command: AgentQueryCommand) -> list[SearchResult]:
-        """创建临时 embedder 并执行单路 dense 语义查询。"""
-        embedder = self._embedder_factory()
-        try:
-            with CollectionSession(self._collection_name, read_only=True) as collection:
-                return self._profile.search_similar(
-                    collection,
-                    self._to_search_query(command),
-                    embedder,
-                )
-        finally:
-            embedder.close()
+        """复用查询模型执行 dense 语义查询。"""
+        embedder = self._embedder()
+        with CollectionSession(self._collection_name, read_only=True) as collection:
+            return self._profile.search_similar(
+                collection, self._to_search_query(command), embedder
+            )
+
+    def close(self) -> None:
+        """所有检索结束后释放查询模型。"""
+        self._embedder.close()
 
 
 def _string_field(fields: dict[str, object], name: str) -> str:
@@ -524,39 +528,45 @@ class AgentQueryService:
         *,
         request_id: str,
         batch_id: str,
+        max_concurrency: int = 8,
     ) -> tuple[BatchAgentQueryResult, ...]:
-        """按输入顺序串行查询，并将每个失败限制在对应 custom_id 内。"""
-        results: list[BatchAgentQueryResult] = []
-        for item in commands:
+        """限制并发，按输入顺序返回，单项错误不影响同批其它查询。"""
+        if max_concurrency < 1:
+            raise ValueError("max_concurrency 必须为正数")
+        slots = asyncio.Semaphore(max_concurrency)
+
+        async def run(item: BatchAgentQueryCommand) -> BatchAgentQueryResult:
             try:
-                result = await self.query_once(
-                    item.query,
-                    request_id=request_id,
-                    batch_id=batch_id,
-                    custom_id=item.custom_id,
-                )
-            except AgentQueryExecutionError as error:
-                results.append(
-                    BatchAgentQueryResult(
+                async with slots:
+                    result = await self.query_once(
+                        item.query,
+                        request_id=request_id,
+                        batch_id=batch_id,
                         custom_id=item.custom_id,
-                        query_record_id=error.query_record_id,
-                        record_status=error.record_status,
-                        error=AgentQueryItemError(
-                            code=error.code,
-                            message=str(error),
-                        ),
                     )
-                )
-                continue
-            results.append(
-                BatchAgentQueryResult(
+            except AgentQueryExecutionError as error:
+                return BatchAgentQueryResult(
                     custom_id=item.custom_id,
-                    query_record_id=result.query_record_id,
-                    record_status=result.record_status,
-                    result=result,
+                    query_record_id=error.query_record_id,
+                    record_status=error.record_status,
+                    error=AgentQueryItemError(code=error.code, message=str(error)),
                 )
+            except Exception as error:  # noqa: BLE001 - 隔离单项意外错误
+                logger.warning("query.batch_failed error_type=%s", type(error).__name__)
+                return BatchAgentQueryResult(
+                    custom_id=item.custom_id,
+                    query_record_id="",
+                    record_status=RecordPersistenceStatus.FAILED,
+                    error=AgentQueryItemError(code="UNEXPECTED_ERROR", message="查询失败"),
+                )
+            return BatchAgentQueryResult(
+                custom_id=item.custom_id,
+                query_record_id=result.query_record_id,
+                record_status=result.record_status,
+                result=result,
             )
-        return tuple(results)
+
+        return tuple(await asyncio.gather(*(run(item) for item in commands)))
 
 
 def build_agent_query_service(
@@ -564,6 +574,7 @@ def build_agent_query_service(
     *,
     collection_name: str,
     profile: RagSchemaProfile | None = None,
+    embedder_factory: Callable[[], Embedder] = build_embedder,
     heatmap_counter: HeatmapCounter | None = None,
 ) -> AgentQueryService:
     """使用生产 Zvec 检索器和 Mongo DAO 组装查询 Service。
@@ -571,7 +582,7 @@ def build_agent_query_service(
     ``heatmap_counter`` 可选；传入后会在每次成功 retrieve 时异步
     记录命中次数。
     """
-    retriever = ZvecAgentQueryRetriever(collection_name, profile=profile)
+    retriever = ZvecAgentQueryRetriever(collection_name, embedder_factory, profile=profile)
     return AgentQueryService(
         retriever,
         record_dao,

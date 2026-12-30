@@ -15,9 +15,11 @@ from typing import Any
 from pymongo import ASCENDING, DESCENDING, UpdateOne
 from pymongo.errors import PyMongoError
 
+from src.dao.mongo._index_helper import create_index_if_missing, index_definitions
 from src.dao.mongo._tracing import log_op, remap_pymongo_error
 from src.dao.mongo.database import MongoDatabase
-from src.knowledge.graph.models import GraphEdge
+from src.knowledge.graph.models import BROKEN_EDGE_THRESHOLD, GraphEdge
+from src.knowledge.models import RelationType
 
 GRAPH_EDGES_COLLECTION = "knowledge_graph_edges"
 
@@ -25,7 +27,7 @@ GRAPH_EDGES_COLLECTION = "knowledge_graph_edges"
 def _without_mongo_id(document: dict[str, Any]) -> dict[str, Any]:
     """剥离 Mongo 持久化专用字段，保持 Pydantic ``extra=forbid``。"""
 
-    return {key: value for key, value in document.items() if key != "_id"}
+    return {key: value for key, value in document.items() if key not in {"_id", "is_broken"}}
 
 
 class MongoRelationGraphStore:
@@ -80,11 +82,26 @@ class MongoRelationGraphStore:
                 "ix_graph_typed_ranked",
             ),
         )
-        from src.dao.mongo._index_helper import create_index_if_missing
-
         collection = self._collection()
+        existing = await index_definitions(collection)
+        # v1.0 仅在 Python 属性中计算断裂标志。首次创建部分索引前回填，
+        # 保留已有显式标志和旧索引。回填中断可重试，后续启动无需全表扫描。
+        if "ix_graph_scope_active" not in existing:
+            try:
+                await collection.update_many(
+                    {"is_broken": {"$exists": False}},
+                    [{"$set": {"is_broken": {"$lt": ["$strength_score", BROKEN_EDGE_THRESHOLD]}}}],
+                )
+            except PyMongoError as error:
+                raise remap_pymongo_error(error) from error
         for keys, name in definitions:
-            await create_index_if_missing(collection, keys, name=name)
+            await create_index_if_missing(
+                collection,
+                keys,
+                name=f"{name}_active",
+                partial_filter={"is_broken": False},
+                existing=existing,
+            )
 
     async def upsert_edges(self, edges: Iterable[GraphEdge]) -> int:
         """批量 upsert 边。**硬过滤**：所有 ``is_broken=True`` 的边在写入前丢弃。
@@ -100,6 +117,7 @@ class MongoRelationGraphStore:
         for edge in kept:
             payload = edge.model_dump(mode="python")
             payload["_id"] = edge.edge_id
+            payload["is_broken"] = False
             operations.append(UpdateOne({"_id": edge.edge_id}, {"$set": payload}, upsert=True))
         started = time.perf_counter()
         try:
@@ -164,7 +182,7 @@ class MongoRelationGraphStore:
         started = time.perf_counter()
         try:
             cursor = collection.find(
-                {"wiki_id": wiki_id, "namespace": namespace, "version": version}
+                {"wiki_id": wiki_id, "namespace": namespace, "version": version, "is_broken": False}
             )
             docs = [doc async for doc in cursor]
         except PyMongoError as error:
@@ -205,7 +223,7 @@ class MongoRelationGraphStore:
         started = time.perf_counter()
         try:
             cursor = collection.find(
-                {"wiki_id": wiki_id, "namespace": namespace, "version": version}
+                {"wiki_id": wiki_id, "namespace": namespace, "version": version, "is_broken": False}
             ).sort("edge_id", ASCENDING)
             batch: list[GraphEdge] = []
             total_yielded = 0
@@ -254,6 +272,7 @@ class MongoRelationGraphStore:
                         "wiki_id": wiki_id,
                         "namespace": namespace,
                         "version": version,
+                        "is_broken": False,
                         "source_artifact_id": source_artifact_id,
                     }
                 )
@@ -287,7 +306,7 @@ class MongoRelationGraphStore:
         started = time.perf_counter()
         try:
             count = await collection.count_documents(
-                {"wiki_id": wiki_id, "namespace": namespace, "version": version}
+                {"wiki_id": wiki_id, "namespace": namespace, "version": version, "is_broken": False}
             )
         except PyMongoError as error:
             log_op(
@@ -326,6 +345,7 @@ class MongoRelationGraphStore:
                         "wiki_id": wiki_id,
                         "namespace": namespace,
                         "version": version,
+                        "is_broken": False,
                         "target_artifact_id": target_artifact_id,
                     }
                 )
@@ -369,7 +389,7 @@ class MongoRelationGraphStore:
         if role not in {"source", "target", "either"}:
             raise ValueError(f"role 必须是 'source' | 'target' | 'either'，当前 {role!r}")
         collection = self._collection()
-        scope_filter: dict = {
+        scope_filter: dict[str, Any] = {
             "wiki_id": wiki_id,
             "namespace": namespace,
             "version": version,
@@ -424,6 +444,7 @@ class MongoRelationGraphStore:
             "wiki_id": wiki_id,
             "namespace": namespace,
             "version": version,
+            "is_broken": False,
             "$or": [
                 {"source_artifact_id": id_a, "target_artifact_id": id_b},
                 {"source_artifact_id": id_b, "target_artifact_id": id_a},
@@ -456,7 +477,7 @@ class MongoRelationGraphStore:
         version: str,
         source_id: str,
         target_id: str,
-        relation_type,
+        relation_type: RelationType,
     ) -> bool:
         """判断是否存在 ``target → source`` 的同类型边。"""
 
@@ -468,6 +489,7 @@ class MongoRelationGraphStore:
                     "wiki_id": wiki_id,
                     "namespace": namespace,
                     "version": version,
+                    "is_broken": False,
                     "source_artifact_id": target_id,
                     "target_artifact_id": source_id,
                     "relation_type": relation_type.value,
@@ -489,7 +511,7 @@ class MongoRelationGraphStore:
             started=started,
             result_count=count,
         )
-        return count > 0
+        return int(count) > 0
 
 
 __all__ = [

@@ -9,7 +9,8 @@ from __future__ import annotations
 from datetime import datetime
 from typing import TypeVar
 
-from pydantic import BaseModel, ConfigDict, Field
+from bson import ObjectId
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 from src.dao.mongo.enums import (
     HealthStatus,
@@ -228,6 +229,13 @@ class LIGUpdateRecord(_RecordBase):
     ``operation`` / ``update_mode`` / ``idempotency_key``。
     可变字段见 :data:`LIG_UPDATE_RECORD_WRITABLE_FIELDS`。
     """
+
+    _mongo_id: ObjectId | None = PrivateAttr(default=None)
+
+    @property
+    def mongo_id(self) -> ObjectId | None:
+        """仅在 DAO 读写成功后可用，不随业务字段序列化。"""
+        return self._mongo_id
 
     record_id: str
     namespace: str

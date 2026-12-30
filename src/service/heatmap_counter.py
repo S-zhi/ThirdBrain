@@ -140,15 +140,8 @@ class HeatmapCounter:
         if not collection or not self._redis.is_enabled or not self._redis.is_connected:
             return 0
         prefix = self._redis.settings.key_prefix
-        success = 0
-        for api_id in api_ids:
-            if not api_id:
-                continue
-            key = build_hit_key(prefix, collection, api_id)
-            new_value = await self._redis.incr(key, 1)
-            if new_value is not None:
-                success += 1
-        return success
+        keys = [build_hit_key(prefix, collection, api_id) for api_id in api_ids if api_id]
+        return await self._redis.incr_pipeline(keys)
 
     # ---- 读取 ----
 

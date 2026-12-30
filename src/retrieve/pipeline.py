@@ -12,7 +12,7 @@ Knowledge Wiki 仍然是独立的只读查询面，原始 API RAG 通过 ``Sourc
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from time import perf_counter
@@ -28,6 +28,7 @@ from src.dao.emb import (
     build_embedder,
     rrf,
 )
+from src.dao.emb.embedder import SharedEmbedder
 from src.dao.emb.schema import (
     FIELD_API_ID,
     FIELD_API_NAME,
@@ -245,12 +246,16 @@ class RagSourceReader:
         self,
         collection_name: str,
         *,
-        embedder_factory: Any = build_embedder,
+        embedder_factory: Callable[[], Embedder] = build_embedder,
         profile: RagSchemaProfile | None = None,
         rag_collection_id: str | None = None,
     ) -> None:
         self._collection_name = collection_name
-        self._embedder_factory = embedder_factory
+        self._embedder = (
+            embedder_factory
+            if isinstance(embedder_factory, SharedEmbedder)
+            else SharedEmbedder(embedder_factory)
+        )
         self._profile = profile or get_rag_profile(collection_name=collection_name)
         self._rag_collection_id = rag_collection_id or collection_name
 
@@ -276,9 +281,8 @@ class RagSourceReader:
         if scope.rag_collection_ids and collection_id not in scope.rag_collection_ids:
             return SourceSearchResult(warnings=("RAG_COLLECTION_OUT_OF_SCOPE",))
         warnings: list[str] = []
-        embedder: Embedder | None = None
         try:
-            embedder = self._embedder_factory()
+            embedder = self._embedder()
             search_query = SearchQuery(
                 text=query,
                 namespace=scope.namespace,
@@ -351,9 +355,10 @@ class RagSourceReader:
             return SourceSearchResult(hits=tuple(hits), warnings=tuple(warnings))
         except Exception as error:
             raise SourceReaderError("原始 RAG 检索不可用") from error
-        finally:
-            if embedder is not None:
-                embedder.close()
+
+    def close(self) -> None:
+        """所有检索结束后释放查询模型。"""
+        self._embedder.close()
 
 
 def _source_to_item(hit: SourceRetrievalHit, wiki_id: str) -> KnowledgeItem:
