@@ -111,7 +111,7 @@ def _build_context(results: list[dict[str, Any]], max_chars: int) -> str:
     if not results:
         return "（本轮网络搜索未返回公开资料）"
 
-    sections = []
+    sections: list[str] = []
     used_chars = 0
     for index, result in enumerate(results, 1):
         raw_content = result.get("raw_content")

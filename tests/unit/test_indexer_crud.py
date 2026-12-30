@@ -84,16 +84,7 @@ def collection(isolated_config, tmp_path):
     name = "test_crud_coll"
     coll = open_or_create_collection(name)
     yield coll
-    # teardown：zvec 0.6 的 Collection 没有 close()，
-    # 只能靠 GC 释放 C++ 持有的 LOCK 文件。
-    # 显式删引用 + collect()，确保下个测试能拿锁。
-    import gc
-
-    del coll
-    gc.collect()
-    coll_path = collection_path(name)
-    if coll_path:
-        shutil.rmtree(coll_path, ignore_errors=True)
+    # pytest 持有 fixture 引用至 teardown 结束，由 tmp_path 负责目录清理。
 
 
 class TestOpenAndCreate:
@@ -503,10 +494,8 @@ class TestUpdate:
         # 先确保 collection 里有 a
         collection.upsert(make_doc("a"))
         # 试着更新不存在的 id（zvec 0.6 应该不抛）
-        try:
-            update_doc(collection, zvec.Doc(id="ghost", fields={"name": "G"}))
-        except Exception:
-            pass  # 不同版本行为不同
+        update_doc(collection, zvec.Doc(id="ghost", fields={"name": "G"}))
+        assert count_docs(collection) == 1
 
     def test_update_batch(self, collection):
         for did in ["a", "b"]:
@@ -547,7 +536,7 @@ class TestInsertBatch:
         # 所以走直接 zvec.upsert 验证 coll 行为
         collection.upsert(make_doc("a"))
         collection.upsert(make_doc("b"))
-        result = collection.upsert([make_doc("c"), make_doc("d")])
+        collection.upsert([make_doc("c"), make_doc("d")])
         # 返回值可能是 list of Status
         assert count_docs(collection) == 4
 

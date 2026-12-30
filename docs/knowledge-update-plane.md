@@ -147,9 +147,7 @@ Source 的 current state 记录 `content_hash` 和 compiler fingerprint。以下
 `src/knowledge/models.py:UpdateOptions.compiler_fingerprint`）：
 
 ```python
-sha256(
-  f"{extractor_version}\x1f{prompt_version}\x1f{model}\x1f{schema_version}"
-)
+sha256(f"{extractor_version}\x1f{prompt_version}\x1f{model}\x1f{schema_version}")
 ```
 
 默认值为 `extractor_version=v1`、`prompt_version=v1`、`model=model-v1`、

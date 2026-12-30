@@ -345,6 +345,7 @@ async def test_in_memory_repository_exposes_only_catalog_active_revisions() -> N
 async def test_check_consistency_sync_handles_io_exception_gracefully() -> None:
     """测试 check_consistency_sync 在 IO/锁失败时，不将 artifacts 标为 missing，并返回特定的 error 错误前缀。"""
     from unittest.mock import patch
+
     from src.knowledge.zvec_index import ZvecKnowledgeIndexWriter
 
     artifacts = (_artifact(1), _artifact(2))

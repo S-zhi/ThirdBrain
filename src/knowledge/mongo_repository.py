@@ -9,14 +9,16 @@ from __future__ import annotations
 
 import time
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
+from bson import BSON
 from pymongo import ASCENDING, DESCENDING, ReturnDocument
-from pymongo.errors import PyMongoError, DuplicateKeyError
+from pymongo.errors import DuplicateKeyError, PyMongoError
 
 from src.dao.mongo._tracing import log_op, remap_pymongo_error
 from src.dao.mongo.database import MongoDatabase
+from src.dao.mongo.exceptions import DAOConcurrentUpdateError
 from src.knowledge.models import (
     ActiveArtifact,
     ArtifactRevision,
@@ -366,13 +368,14 @@ class MongoKnowledgeRepository:
         state = entry.get("state")
         if state == "published":
             revisions = tuple(
-                ArtifactRevision.model_validate(value) for value in entry.get("artifact_revisions", [])
+                ArtifactRevision.model_validate(value)
+                for value in entry.get("artifact_revisions", [])
             )
             return tuple(
                 revision for revision in revisions if revision.status == ArtifactStatus.ACTIVE
             )
         elif state == "abandoned":
-            raise RuntimeError(f"knowledge staging is not publishable: abandoned")
+            raise RuntimeError("knowledge staging is not publishable: abandoned")
         elif state != "staged":
             raise RuntimeError(f"knowledge staging is not publishable: {state}")
 
@@ -416,6 +419,11 @@ class MongoKnowledgeRepository:
                     return_document=ReturnDocument.AFTER,
                     session=session,
                 )
+            except DuplicateKeyError as error:
+                # 初次发布并发 upsert 也属于乐观锁冲突。事务内重复键会中止事务。
+                if session is not None:
+                    raise DAOConcurrentUpdateError("knowledge catalog conflict") from error
+                published_catalog = None
             except PyMongoError as error:
                 log_op(
                     operation="find_one_and_update",
@@ -427,24 +435,35 @@ class MongoKnowledgeRepository:
                 raise remap_pymongo_error(error) from error
 
             if published_catalog is None:
-                current_catalog = await catalog.find_one({"_id": entry["catalog_id"]}, session=session)
+                current_catalog = await catalog.find_one(
+                    {"_id": entry["catalog_id"]}, session=session
+                )
                 if current_catalog is not None:
                     sources_ptr = current_catalog.get("sources", {})
                     if isinstance(sources_ptr, dict):
                         src_ptr = sources_ptr.get(source.source_id)
-                        if isinstance(src_ptr, dict) and src_ptr.get("source_revision_id") == source.source_revision_id:
+                        if (
+                            isinstance(src_ptr, dict)
+                            and src_ptr.get("source_revision_id") == source.source_revision_id
+                        ):
                             published_catalog = current_catalog
 
                 if published_catalog is None:
-                    raise RuntimeError("knowledge catalog changed while staging; retry update")
+                    raise DAOConcurrentUpdateError(
+                        "knowledge catalog changed while staging; retry update"
+                    )
 
-            log_op(operation="find_one_and_update", collection=catalog.name, started=started, matched=1)
+            log_op(
+                operation="find_one_and_update", collection=catalog.name, started=started, matched=1
+            )
             await self._mark_staging(staging_id, state="published", session=session)
 
         if self._mongo.settings.use_transactions:
-            async with await self._mongo.client.start_session() as session:
-                async with session.start_transaction():
-                    await _do_publish(session=session)
+            async with (
+                self._mongo.client.start_session() as session,
+                await session.start_transaction(),
+            ):
+                await _do_publish(session=session)
         else:
             await _do_publish()
 
@@ -463,7 +482,10 @@ class MongoKnowledgeRepository:
             sources_ptr = catalog.get("sources", {})
             if isinstance(sources_ptr, dict):
                 src_ptr = sources_ptr.get(source.source_id)
-                if isinstance(src_ptr, dict) and src_ptr.get("source_revision_id") == source.source_revision_id:
+                if (
+                    isinstance(src_ptr, dict)
+                    and src_ptr.get("source_revision_id") == source.source_revision_id
+                ):
                     await self._mark_staging(staging_id, state="published")
                     return
 
@@ -473,7 +495,9 @@ class MongoKnowledgeRepository:
         collection = self._catalog()
         started = time.perf_counter()
         try:
-            document = await collection.find_one({"_id": active_catalog_id(wiki_id)}, session=session)
+            document = await collection.find_one(
+                {"_id": active_catalog_id(wiki_id)}, session=session
+            )
         except PyMongoError as error:
             log_op(
                 operation="find_one",
@@ -489,9 +513,11 @@ class MongoKnowledgeRepository:
             started=started,
             result_count=1 if document else 0,
         )
-        return document
+        return cast(dict[str, Any] | None, document)
 
-    async def _find_source_revision(self, revision_id: str, session: Any = None) -> SourceRevision | None:
+    async def _find_source_revision(
+        self, revision_id: str, session: Any = None
+    ) -> SourceRevision | None:
         collection = self._sources()
         try:
             document = await collection.find_one({"_id": revision_id}, session=session)
@@ -507,7 +533,7 @@ class MongoKnowledgeRepository:
             raise remap_pymongo_error(error) from error
         if entry is None:
             raise KeyError(f"unknown knowledge staging: {staging_id}")
-        return entry
+        return cast(dict[str, Any], entry)
 
     async def _insert_immutable_revisions(
         self,
@@ -524,24 +550,33 @@ class MongoKnowledgeRepository:
             payload = artifact.model_dump(mode="python")
             payload["_id"] = artifact.artifact_revision_id
             artifact_payloads.append(payload)
-        try:
+        # 事务内失败必须中止，不能吞掉重复键后继续使用失效的 session。
+        # 单机重试只接受同 ID 且内容相同的已写入修订（BSON 统一时间精度和数组）。
+        for collection, revision in [
+            (self._sources(), source_payload),
+            *((self._artifacts(), payload) for payload in artifact_payloads),
+        ]:
             try:
-                await self._sources().insert_one(source_payload, session=session)
-            except DuplicateKeyError:
-                pass
-            for payload in artifact_payloads:
-                try:
-                    await self._artifacts().insert_one(payload, session=session)
-                except DuplicateKeyError:
-                    pass
-        except PyMongoError as error:
-            raise remap_pymongo_error(error) from error
+                await collection.insert_one(revision, session=session)
+            except DuplicateKeyError as error:
+                if session is not None:
+                    raise DAOConcurrentUpdateError("knowledge revision conflict") from error
+                existing = await collection.find_one({"_id": revision["_id"]})
+                if existing is None or BSON.encode(existing) != BSON.encode(revision):
+                    raise ValueError("不可变修订内容冲突") from error
+            except PyMongoError as error:
+                raise remap_pymongo_error(error) from error
 
-    async def _mark_staging(self, staging_id: str, *, state: str, reason: str = "", session: Any = None) -> None:
+    async def _mark_staging(
+        self, staging_id: str, *, state: str, reason: str = "", session: Any = None
+    ) -> None:
         collection = self._staging()
         try:
+            selector = {"_id": staging_id}
+            if state == "abandoned":
+                selector["state"] = "staged"
             await collection.update_one(
-                {"_id": staging_id},
+                selector,
                 {"$set": {"state": state, "reason": reason}},
                 session=session,
             )

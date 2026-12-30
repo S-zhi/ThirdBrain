@@ -15,7 +15,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from src.knowledge.contracts import KnowledgeIndexWriter, KnowledgeRepository
+from src.knowledge.contracts import KnowledgeIndexWriter
 from src.knowledge.models import ArtifactRevision
 
 
@@ -139,13 +139,19 @@ class KnowledgeIndexConsistencyChecker(Protocol):
         """返回期望 Artifact 与实际索引的对账信息。"""
 
 
+class RevisionCatalog(Protocol):
+    async def list_active_artifact_revisions(
+        self, *, wiki_id: str | None, namespace: str | None, version: str | None
+    ) -> tuple[ArtifactRevision, ...]: ...
+
+
 class KnowledgeReindexService:
     """从正式 Catalog 重建 Knowledge 派生索引。"""
 
     def __init__(
         self,
-        repository: KnowledgeRepository,
-        index_writer: KnowledgeIndexWriter | None,
+        repository: RevisionCatalog,
+        index_writer: KnowledgeIndexWriter | KnowledgeIndexRebuilder | None,
     ) -> None:
         self._repository = repository
         self._index_writer = index_writer
@@ -253,7 +259,9 @@ class KnowledgeReindexService:
             else:
                 warnings.append("INDEX_REBUILD_UNSUPPORTED_USING_UPSERT")
                 for batch in _batches(artifacts, batch_size):
-                    upsert_result = await self._index_writer.upsert(batch)
+                    upsert_result = await cast(KnowledgeIndexWriter, self._index_writer).upsert(
+                        batch
+                    )
                     if isinstance(upsert_result, dict):
                         indexed_count += upsert_result.get("ok", 0)
                         for doc_id, msg in upsert_result.get("errors", []):

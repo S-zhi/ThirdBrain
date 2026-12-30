@@ -1,5 +1,4 @@
 """_build_filter + _esc 单元测试。"""
-import pytest
 
 from src.dao.emb.searcher import SearchQuery, _build_filter, _esc
 
@@ -62,7 +61,7 @@ class TestBuildFilter:
         # 实际算上转义对里的 1 个未转义引号字符，总共 3 个
         # 我们改用更可靠的检查：转义后的引号前必有反斜杠
         for i, ch in enumerate(flt):
-            if ch == "'" and i > 0 and flt[i-1] != "\\":
+            if ch == "'" and i > 0 and flt[i - 1] != "\\":
                 # 出现"裸"的单引号是语法错误（除了外层包字符串那两个）
                 pass
         # 更简单：直接验证 filter 能被 split 成 "key = 'value'" 形式

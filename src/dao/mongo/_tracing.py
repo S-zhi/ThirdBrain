@@ -52,11 +52,13 @@ def remap_pymongo_error(exc: PyMongoError) -> DAOError:
         对应的 :class:`DAOError` 子类。**不** raise；由调用方决定是否 raise。
         调用方拿到返回值后通常 ``raise ... from exc``。
     """
+    if exc.has_error_label("TransientTransactionError") or exc.has_error_label(
+        "UnknownTransactionCommitResult"
+    ):
+        return DAOUnavailableError("MongoDB 事务中断或提交结果未知")
     if isinstance(exc, DuplicateKeyError):
         return DAOAlreadyExistsError(str(exc))
-    if isinstance(
-        exc, (ServerSelectionTimeoutError, ConnectionFailure, NetworkTimeout)
-    ):
+    if isinstance(exc, (ServerSelectionTimeoutError, ConnectionFailure, NetworkTimeout)):
         return DAOUnavailableError(str(exc))
     if isinstance(exc, OperationFailure):
         # 操作失败不一定是连接问题；保留为通用 DAOError。
@@ -127,6 +129,4 @@ def assert_writable(
     allowed = set(writable_fields)
     forbidden = set(candidate.keys()) - allowed
     if forbidden:
-        raise DAOValidationError(
-            f"Patch contains non-writable fields: {sorted(forbidden)}"
-        )
+        raise DAOValidationError(f"Patch contains non-writable fields: {sorted(forbidden)}")

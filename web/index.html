@@ -24,7 +24,7 @@
       </a>
 
       <div class="scope-readout" aria-label="当前检索范围">
-        <div><small>Namespace</small><strong>com.huawei.cann.ascendc</strong></div>
+        <div><small>Namespace</small><strong>com.huawei.cann.ascendc.op.910beta3</strong></div>
         <div><small>Version</small><strong>910beta3</strong></div>
       </div>
     </header>
@@ -51,6 +51,14 @@
 
             <textarea id="question" name="question" rows="3" maxlength="1000" autocomplete="off" spellcheck="false" placeholder="描述具体的 API 使用意图" aria-describedby="queryHelp queryStatus" required></textarea>
 
+            <div class="access-row">
+              <input type="password" id="serviceKey" aria-label="服务密钥" placeholder="服务密钥（网关已配置可留空）" autocomplete="off">
+              <details>
+                <summary>检索范围</summary>
+                <label>Namespace<input id="namespace" value="com.huawei.cann.ascendc.op.910beta3" spellcheck="false"></label>
+                <label>Version<input id="version" value="910beta3" spellcheck="false"></label>
+              </details>
+            </div>
             <div class="form-actions">
               <p id="queryHelp">按 ⌘ Enter 直接提交</p>
               <button class="ask-button" id="askButton" type="submit">

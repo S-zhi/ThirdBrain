@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """tmp/retry_failed_10.py — 精准重抓那 10 个 failed 页面。
 
 策略：
@@ -9,19 +10,15 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import sys
 import time
 from pathlib import Path
-
-import yaml
 
 ROOT = Path("/Users/wenzhengfeng/code/agent/ragWithColdApiDocument")
 sys.path.insert(0, str(ROOT))
 
 from src.doc_sync import load_document_sync_config
 from src.doc_sync.adapters.hiascend import HiascendSourceAdapter
-from src.doc_sync.service import DocumentSyncService
 
 FAILED_URLS = [
     "https://www.hiascend.com/document/detail/zh/CANNCommunityEdition/910beta3/API/ascendcopapi/atlasascendc_api_07_10053.html",
@@ -40,11 +37,9 @@ FAILED_URLS = [
 async def main() -> int:
     config = load_document_sync_config(ROOT / "configs/document_sync.yaml")
     source = config.sources[0]
-    # config.sources[0].adapter.options 可能是 dict（HiascendAdapterConfig）
-    opts = source.adapter.options
-    if isinstance(opts, dict):
-        from src.doc_sync.adapters.hiascend import HiascendAdapterConfig
-        opts = HiascendAdapterConfig(**opts)
+    from src.doc_sync.adapters.hiascend import HiascendAdapterConfig
+
+    opts = HiascendAdapterConfig.model_validate(source.adapter.options)
     adapter = HiascendSourceAdapter(source_id=source.id, options=opts)
 
     started = time.time()
@@ -108,7 +103,7 @@ async def main() -> int:
 
     elapsed = time.time() - started
     print()
-    print(f"=== retry_10 完成 ===")
+    print("=== retry_10 完成 ===")
     print(f"  success: {success}/{len(FAILED_URLS)}")
     print(f"  failed:  {len(failed)}")
     print(f"  written: {len(written)}")

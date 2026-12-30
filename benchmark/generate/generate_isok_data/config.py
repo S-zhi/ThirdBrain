@@ -48,12 +48,8 @@ LLM_MODEL_NAME = _first_env(
     "LLM_MODEL_NAME",
     default="MiniMax-M2.7-highspeed",
 )
-LLM_TEMPERATURE = float(
-    _first_env("MINIMAX_TEMPERATURE", "LLM_TEMPERATURE", default="0.7")
-)
-LLM_MAX_TOKENS = int(
-    _first_env("MINIMAX_MAX_TOKENS", "LLM_MAX_TOKENS", default="40960")
-)
+LLM_TEMPERATURE = float(_first_env("MINIMAX_TEMPERATURE", "LLM_TEMPERATURE", default="0.7"))
+LLM_MAX_TOKENS = int(_first_env("MINIMAX_MAX_TOKENS", "LLM_MAX_TOKENS", default="40960"))
 LLM_TIMEOUT = float(_first_env("MINIMAX_TIMEOUT", "LLM_TIMEOUT", default="120"))
 LLM_MAX_RETRIES = int(_first_env("MINIMAX_MAX_RETRIES", "LLM_MAX_RETRIES", default="4"))
 
@@ -135,8 +131,7 @@ def llm_call(prompt: str, system_prompt: str = "You are a helpful assistant.") -
     """通过 OpenAI 兼容接口调用 MiniMax 并返回清理后的文本。"""
     if not LLM_API_KEY or LLM_API_KEY == "sk-your-api-key-here":
         raise RuntimeError(
-            "请设置 MINIMAX_API_KEY（兼容旧的 LLM_API_KEY），"
-            "或使用 --mock 跳过模型调用。"
+            "请设置 MINIMAX_API_KEY（兼容旧的 LLM_API_KEY），或使用 --mock 跳过模型调用。"
         )
 
     try:

@@ -1,0 +1,60 @@
+# ThirdBrain v1.0.0 交付说明
+
+## 本机验收
+
+Linux x86-64、Python 3.14.10、Zvec 0.6.0 已验证。使用仓库根目录和锁文件，其他平台需确认 Zvec wheel 可用。
+
+```bash
+uv sync --locked
+uv run python -m src.cli.demo --check
+uv run python -m src.cli.demo
+```
+
+检查应输出 `PASS health web auth ingest name batch semantic scope retrieval`。打开 [查询页](http://127.0.0.1:8000/web/)，输入终端临时密钥或已导出的 `KNOWLEDGE_API_KEY`。查询 `CreateTensor`，在 `org.example.tensor.v1` / `v1` 可见 `Tensor *CreateTensor(Desc *desc)`，改为 `v2` 应拒答。
+
+演示使用真实 FastAPI、YAML 解析、临时 Zvec 和检索管线。样例为虚构 API，词项散列仅供连通性验证。Wiki 为空，查询快照最多 100 条，仅开放向量写入、Agent 查询、统一检索及页面。正常退出清理临时集合。生产网关不会自动切换到演示数据。
+
+## 持久化部署与边界
+
+按 [README](../README.md) 配置环境并用 `uv run uvicorn src.main:app` 启动。首次需导入数据。使用单进程访问本地 Zvec，避免 Studio 或第二写入进程持锁。切换模型或维度应换集合重建。
+
+| 接口 | 行为 |
+|---|---|
+| `GET /health` | 返回 200 表示存活。检查 `status` 和初始化标志。未持续探测凭证、外部网络或索引内容 |
+| `POST /api/v1/admin/yaml-imports/batch` | 从 `RAG_YAML_IMPORT_ALLOWED_ROOTS` 允许的服务端路径幂等写入 MongoDB，不生成向量 |
+| `POST /api/v1/admin/rag-construction/zvec/index` | 请求体传 `yaml_content` 和 `store_alias`。使用 `default` 写入查询集合，省略别名则写入 `schema21` 影子集合 |
+| `POST /api/v1/agent/query/once`、`batch` | 名称或语义查询，强制 namespace 和 version，MongoDB 记录快照 |
+| `POST /api/v1/retrieval/query` | 先查已发布 Wiki，未命中或弱命中再查原始 RAG。`/web/` 按同源调用并关闭自动写回 |
+| `POST /api/v1/knowledge/query`、`update` | 查询已发布知识。更新需要 `KNOWLEDGE_LLM_API_KEY` 或 `OPENAI_API_KEY` |
+| `GET /api/v1/heatmap/data`、`collections` | Redis 可选，缺失时返回 disabled。图查询见 `GET /api/v1/graph/edges` |
+
+所有 `/api/v1/*` 使用同一个 `KNOWLEDGE_API_KEY`，支持 Bearer 或 `X-API-Key`。旧 Agent 客户端也需传密钥。服务端缺少配置返回 503，认证失败返回 401。密钥具有管理权限，勿交给不可信浏览器用户。公网部署需在上游实施 TLS、角色授权和限流。`/internal/v1/agent-data/*` 独立使用 `X-Agent-Platform-Key`。可选 Go 服务需先[生成 Kitex 代码](../agent-platform/README.md)。
+
+生产使用 MongoDB 8、Zvec 和默认百炼向量服务。缺失 MongoDB 时保留健康检查和静态页，依赖它的服务返回 503。Redis 使用 `REDIS_ENABLED=true` 和 `REDIS_URL` 启用。MiniLM 需 `--extra local` 和模型缓存。真实付费模型和 MiniLM 权重未在本次验收中调用。
+
+## 故障修复与剩余风险
+
+| Issue | 验收范围 |
+|---|---|
+| #115 | 五个管理写入端点统一先鉴权，覆盖未配置、无凭证、错误凭证及有效请求 |
+| #42 | 副本集设置 `RAG_MONGO_USE_TRANSACTIONS=true` 后，修订、目录指针与发布状态在同一事务内提交，写入冲突验证回滚。默认非事务模式仅保证目录可见性及相同内容的幂等重试，可能残留不可达修订，尚无自动清理 |
+| #38 | 目录冲突保留 staging 并要求基于最新目录重试。短暂存储故障最多尝试三次，失败不更新派生索引 |
+| #28、#48 | 名称和完整 API ID 的短路查询保留范围。过滤损坏、越界命中及非有限分数，防止单条坏数据破坏整次查询 |
+| #35、#51 | 关闭 Redis 前等待计数任务，最多等待 5 秒后取消。热力图跳转到同源查询页并预填编码后的 API ID。异常退出仍可能丢失计数 |
+| #32 | 通过游标预读判断末批，空图也发出一次结束标记。并发写入时不提供时间点快照 |
+
+另修复图构建统计对象不可写、Zvec 返回失败状态却计入成功、目录摄取入口缺失及测试模块被整组忽略等问题。锁定 Python 3.14，默认安装无需 Torch。
+
+## 验证记录
+
+| 命令 | 结果 |
+|---|---|
+| `uv sync --locked`、`uv run python -m src.cli.demo --check` | 全新虚拟环境通过 |
+| `uv run pytest tests/unit --junitxml=test-results.xml` | 569 通过，28 跳过，包含 27 个需显式启用的 MongoDB 用例 |
+| `RUN_MONGO_LIVE=1 RUN_REDIS_LIVE=1 uv run pytest tests -q` | 604 通过，10 跳过，0 失败 |
+| `uv run pytest tests/benchmark -q` | 两组回归通过，含真实 Zvec 同名隔离 |
+| `uv run ruff check .`、`uv run ruff format --check .`、`uv run mypy .` | 通过。另对 51 个变更后端文件执行严格检查通过 |
+| `node --check web/js/app.js`、`uv run python tests/manual/smoke_web.py` | 真实 Uvicorn 和 Chrome，1440 / 390 像素均通过。预先启动演示，导出相同服务密钥，按需设置 `CHROME_BIN` 和 `DEMO_PORT` |
+| `go test ./...`、`go build -o /tmp/tbv1-agent .` | 在 agent-platform 生成绑定后，七个测试包和二进制构建通过 |
+
+完整运行使用专用 MongoDB 8.0.12 单节点副本集和 Redis，连接由 `RAG_MONGO_URI`、`REDIS_URL` 指定。网关集成只替换百炼网络请求，验证 100 次命中后立即关闭仍有 100 条快照及 100 次计数。九个百炼实测需 `RUN_BAILIAN_LIVE=1` 和有效密钥，一个语料覆盖测试需 2249 份外部文档。Starlette 对 TestClient 使用 httpx 发出一条弃用警告。`web/` 为静态前端，`high-impact-ui/` 仅含说明，两者均无 npm 构建步骤。

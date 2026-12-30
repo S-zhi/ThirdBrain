@@ -4,11 +4,14 @@
 
   const API_URL = '/api/v1/retrieval/query';
   const REQUEST_TIMEOUT_MS = 25_000;
-  const SCOPE = Object.freeze({
+  const key = document.getElementById('serviceKey');
+  const namespace = document.getElementById('namespace');
+  const version = document.getElementById('version');
+  const SCOPE = {
     wiki_id: 'wiki-1',
-    namespace: 'com.huawei.cann.ascendc',
-    version: '910beta3',
-  });
+    get namespace() { return namespace.value.trim(); },
+    get version() { return version.value.trim(); },
+  };
 
   const form = document.getElementById('queryForm');
   const question = document.getElementById('question');
@@ -172,7 +175,7 @@
   }
 
   async function errorMessage(response) {
-    if (response.status === 401) return '当前入口尚未获得检索权限，请检查同源网关的凭证注入。';
+    if (response.status === 401) return '服务密钥无效，请重新输入或检查同源网关。';
     if (response.status === 422) return '问题格式无法被检索服务识别，请换一种更具体的描述。';
     if (response.status === 503) return '检索服务暂时不可用，请稍后重新询问。';
     try {
@@ -192,7 +195,7 @@
       question.focus();
       return;
     }
-    if (activeController) return;
+    if (activeController || button.disabled) return;
 
     activeController = new AbortController();
     const timeout = window.setTimeout(() => activeController?.abort(), REQUEST_TIMEOUT_MS);
@@ -211,7 +214,7 @@
       include_stale: false,
       expand_relations: false,
       relation_limit: 0,
-      update_wiki: true,
+      update_wiki: false,
     };
 
     try {
@@ -221,7 +224,11 @@
       const response = await request(API_URL, {
         method: 'POST',
         credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(key.value.trim() ? { 'X-API-Key': key.value.trim() } : {}),
+        },
+        redirect: 'error',
         body: JSON.stringify(payload),
         signal: activeController.signal,
       });
@@ -256,6 +263,31 @@
     setStatus('', '当前只开放一个入口。结果会在原位返回。');
     question.focus({ preventScroll: true });
   }
+
+  function updateScope() {
+    const labels = document.querySelectorAll('.scope-readout strong');
+    labels[0].textContent = SCOPE.namespace;
+    labels[1].textContent = SCOPE.version;
+  }
+  namespace.addEventListener('input', updateScope);
+  version.addEventListener('input', updateScope);
+  question.value = (new URLSearchParams(location.search).get('q') || '').slice(0, 1000);
+  button.disabled = true;
+  fetch('/health')
+    .then(response => response.json())
+    .then(health => {
+      if (health.mode === 'demo') {
+        namespace.value = health.namespace;
+        version.value = health.version;
+        question.placeholder = '试试 CreateTensor';
+        updateScope();
+        setStatus('', '离线演示 · 输入终端中的临时密钥和 CreateTensor。');
+      } else if (health.status === 'degraded') {
+        setStatus('error', '服务尚未就绪，请检查 MongoDB 和服务密钥配置。');
+      }
+    })
+    .catch(() => setStatus('error', '无法读取服务状态，请检查连接。'))
+    .finally(() => { button.disabled = false; });
 
   form.addEventListener('submit', (event) => {
     event.preventDefault();

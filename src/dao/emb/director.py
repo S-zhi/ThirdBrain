@@ -20,6 +20,8 @@ import gc
 import logging
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from types import TracebackType
+from typing import Any
 
 import zvec
 
@@ -30,6 +32,7 @@ from src.dao.emb.embedder import Embedder
 from src.dao.emb.exceptions import EmbedderError, SearchError
 from src.dao.emb.indexer import (
     _attach_vectors,
+    _upsert_checked,
     open_or_create_collection,
 )
 from src.dao.emb.indexer import count_docs as _low_count_docs
@@ -150,7 +153,12 @@ class CollectionSession:
         )
         return self._coll
 
-    def __exit__(self, exc_type, exc, tb) -> None:
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
         # 显式释放；zvec 0.6 没 close，靠引用释放 + GC
         self._coll = None
         gc.collect()
@@ -181,7 +189,7 @@ def insert(collection: str, ddoc: DirectorDoc) -> None:
     with CollectionSession(collection) as coll:
         full = ddoc.to_zvec()
         try:
-            coll.upsert(full)
+            _upsert_checked(coll, full)
         except EmbedderError:
             raise
         except Exception as e:
@@ -195,7 +203,7 @@ def insert_many(
     ddocs: Iterable[DirectorDoc],
     *,
     schema: zvec.CollectionSchema | None = None,
-) -> dict:
+) -> dict[str, Any]:
     """批量写入指定 collection。
 
     行为：
@@ -223,7 +231,7 @@ def insert_many(
         for ddoc in ddocs_list:
             try:
                 full = ddoc.to_zvec()
-                coll.upsert(full)
+                _upsert_checked(coll, full)
                 ok += 1
             except (EmbedderError, SearchError) as e:
                 fail += 1
@@ -250,7 +258,7 @@ def delete(collection: str, doc_id: str) -> None:
         _low_delete_doc(coll, doc_id)
 
 
-def delete_many(collection: str, doc_ids: Iterable[str]) -> dict:
+def delete_many(collection: str, doc_ids: Iterable[str]) -> dict[str, Any]:
     """批量物理删除指定 collection 里的 doc。
 
     ⚠️ 同 :func:`delete`，这是**物理**删除。zvec 0.6 对不存在的 id
@@ -297,7 +305,7 @@ def update(collection: str, ddoc: DirectorDoc) -> None:
         _low_update_doc(coll, zvec_doc)
 
 
-def update_many(collection: str, ddocs: Iterable[DirectorDoc]) -> list:
+def update_many(collection: str, ddocs: Iterable[DirectorDoc]) -> list[Any]:
     """批量全量字段更新指定 collection 里的 doc。
 
     Args:

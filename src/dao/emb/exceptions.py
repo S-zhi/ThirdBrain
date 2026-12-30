@@ -17,9 +17,18 @@
 from __future__ import annotations
 
 # config.ConfigError 是全局唯一的（避免重复定义导致 except 抓不到跨模块异常）
-from config import (
-    ConfigError,  # type: ignore[unused-ignore]  # noqa: F401  重新导出，方便调用方统一 import
-)
+from config import ConfigError
+
+__all__ = [
+    "CollectionNotFoundError",
+    "ConfigError",
+    "DocBuildError",
+    "EmbError",
+    "EmbedderError",
+    "NotSupportedError",
+    "SchemaMismatchError",
+    "SearchError",
+]
 
 
 class EmbError(Exception):

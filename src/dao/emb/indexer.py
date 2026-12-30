@@ -38,6 +38,7 @@ logger = logging.getLogger(__name__)
 # collection 打开 / 创建
 # ---------------------------------------------------------------------------
 
+
 def collection_path(collection_name: str | None = None) -> str:
     """根据 config 拼出 collection 的绝对磁盘路径。
 
@@ -221,7 +222,7 @@ def open_or_create_collection(
       - ``read_only=False`` → ``zvec.open(path)``（读写模式），
         走 :func:`_migrate_schema_if_needed` 兜底迁移 C 端新增字段。
       - ``read_only=True`` → ``zvec.open(path, option=CollectionOption(
-        enable_mmap=1, read_only=1))``，仅比对 schema 不迁移。
+        enable_mmap=True, read_only=True))``，仅比对 schema 不迁移。
         如有 schema 漂移会**记 WARN 日志**（read-only 写不了, 不能修）。
 
     Args:
@@ -246,14 +247,12 @@ def open_or_create_collection(
 
     if not os.path.isdir(path):
         if read_only:
-            raise CollectionNotFoundError(
-                f"collection 不存在（read_only=True 不能创建）: {path}"
-            )
+            raise CollectionNotFoundError(f"collection 不存在（read_only=True 不能创建）: {path}")
         return zvec.create_and_open(path=path, schema=schema)
 
     # 存在 → 打开
     if read_only:
-        option = zvec.CollectionOption(enable_mmap=1, read_only=1)
+        option = zvec.CollectionOption(enable_mmap=True, read_only=True)
         coll = zvec.open(path=path, option=option)
         # read-only: 比对 schema 但不迁移, 漂移只记 WARN
         cur = coll.schema
@@ -276,9 +275,7 @@ def open_or_create_collection(
     try:
         coll = zvec.open(path=path)
     except Exception as e:
-        raise CollectionNotFoundError(
-            f"collection 目录存在但打开失败: {path} ({e})"
-        ) from e
+        raise CollectionNotFoundError(f"collection 目录存在但打开失败: {path} ({e})") from e
     _migrate_schema_if_needed(coll, schema)
     return coll
 
@@ -309,7 +306,7 @@ def open_collection(
     if not os.path.isdir(path):
         raise CollectionNotFoundError(f"collection 不存在: {path}")
     if read_only:
-        option = zvec.CollectionOption(enable_mmap=1, read_only=1)
+        option = zvec.CollectionOption(enable_mmap=True, read_only=True)
         return zvec.open(path=path, option=option)
     return zvec.open(path=path)
 
@@ -317,6 +314,7 @@ def open_collection(
 # ---------------------------------------------------------------------------
 # Doc 准备：把向量塞进 doc
 # ---------------------------------------------------------------------------
+
 
 def _attach_vectors(
     doc: zvec.Doc,
@@ -349,19 +347,23 @@ def _attach_vectors(
     if dense_text is None:
         # 按你定的规则：description + api_name + name
         f = doc.fields
-        dense_text = " ".join([
-            f.get("description", ""),
-            f.get("api_name", ""),
-            f.get("name", ""),
-        ]).strip()
+        dense_text = " ".join(
+            [
+                f.get("description", ""),
+                f.get("api_name", ""),
+                f.get("name", ""),
+            ]
+        ).strip()
     if sparse_text is None:
         # 按你定的规则：api_id + signature + name
         f = doc.fields
-        sparse_text = " ".join([
-            f.get("api_id", ""),
-            f.get("signature", ""),
-            f.get("name", ""),
-        ]).strip()
+        sparse_text = " ".join(
+            [
+                f.get("api_id", ""),
+                f.get("signature", ""),
+                f.get("name", ""),
+            ]
+        ).strip()
 
     if not dense_text:
         raise EmbedderError(f"doc {doc.id} dense_text 为空，无法生成向量")
@@ -393,6 +395,14 @@ def _attach_vectors(
 # 自动 open"的便利入口，看 :mod:`src.dao.emb.director` 里的高层 CRUD。
 # ---------------------------------------------------------------------------
 
+
+def _upsert_checked(coll: zvec.Collection, doc: zvec.Doc) -> None:
+    """Zvec 单条写入既可能抛异常，也可能仅返回失败状态。"""
+    status = coll.upsert(doc)
+    if isinstance(status, list) or not status.ok():
+        raise SearchError(f"Zvec 写入失败 {doc.id}: {status}")
+
+
 def insert_doc(
     coll: zvec.Collection,
     doc: zvec.Doc,
@@ -416,7 +426,7 @@ def insert_doc(
     """
     full_doc = _attach_vectors(doc, embedder)
     try:
-        coll.upsert(full_doc)
+        _upsert_checked(coll, full_doc)
     except EmbedderError:
         raise
     except Exception as e:
@@ -427,7 +437,7 @@ def insert_batch(
     coll: zvec.Collection,
     docs: Iterable[zvec.Doc],
     embedder: Embedder,
-) -> dict:
+) -> dict[str, Any]:
     """批量 embed + 写入。
 
     行为：
@@ -456,12 +466,12 @@ def insert_batch(
     for doc in docs_list:
         try:
             full_doc = _attach_vectors(doc, embedder)
-            coll.upsert(full_doc)
+            _upsert_checked(coll, full_doc)
             ok += 1
         except (EmbedderError, SearchError) as e:
             fail += 1
             errors.append((doc.id, str(e)))
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 隔离批量操作中的单条错误
             # 真·未知异常：包装成 SearchError 再记录，避免上层看到裸 Exception
             fail += 1
             errors.append((doc.id, f"unexpected: {e}"))
@@ -479,7 +489,7 @@ def delete_doc(coll: zvec.Collection, doc_id: str) -> None:
     coll.delete(ids=doc_id)
 
 
-def delete_batch(coll: zvec.Collection, doc_ids: Iterable[str]) -> dict:
+def delete_batch(coll: zvec.Collection, doc_ids: Iterable[str]) -> dict[str, Any]:
     """批量物理删除。
 
     ⚠️ 同 :func:`delete_doc`，这是**物理**删除。zvec 0.6 对不存在的 id
@@ -494,7 +504,7 @@ def delete_batch(coll: zvec.Collection, doc_ids: Iterable[str]) -> dict:
         try:
             coll.delete(ids=did)
             ok += 1
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 隔离批量操作中的单条错误
             fail += 1
             errors.append((did, str(e)))
     return {"ok": ok, "fail": fail, "errors": errors}
@@ -503,6 +513,7 @@ def delete_batch(coll: zvec.Collection, doc_ids: Iterable[str]) -> dict:
 # ---------------------------------------------------------------------------
 # 读操作：fetch / count / list_ids
 # ---------------------------------------------------------------------------
+
 
 def fetch_doc(coll: zvec.Collection, doc_id: str) -> Any:
     """按 id 查单条 doc（直接 lookup，无搜索/打分，无向量距离计算）。
@@ -565,6 +576,7 @@ def list_ids(coll: zvec.Collection) -> list[str]:
 # 部分更新：update（Zvec 原生，**只改指定字段，其他不变**）
 # ---------------------------------------------------------------------------
 
+
 def update_doc(coll: zvec.Collection, doc: zvec.Doc) -> None:
     """部分更新：只改 ``doc`` 里显式给出的字段，其他保持不变。
 
@@ -587,7 +599,7 @@ def update_doc(coll: zvec.Collection, doc: zvec.Doc) -> None:
         raise SearchError(f"zvec update failed for {doc.id}: {e}") from e
 
 
-def update_batch(coll: zvec.Collection, docs: Iterable[zvec.Doc]) -> list:
+def update_batch(coll: zvec.Collection, docs: Iterable[zvec.Doc]) -> list[Any]:
     """批量部分更新。返回每条 doc 的 zvec Status（具体类型看 zvec 版本）。
 
     ⚠️ 同样有"vectors 必传"的踩雷规则（见 :func:`update_doc`）。

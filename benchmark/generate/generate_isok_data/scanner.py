@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from config import SCAN_MAX_LINES, llm_call, load_prompt
+from benchmark.generate.generate_isok_data.config import SCAN_MAX_LINES, llm_call, load_prompt
 
 
 @dataclass
@@ -147,9 +147,7 @@ def _identify_similar_groups(doc_summaries: list[DocSummary]) -> list[SimilarGro
             if len(group_summaries) < 2:
                 continue
             apis = list(
-                dict.fromkeys(
-                    api for summary in group_summaries for api in summary.api_list
-                )
+                dict.fromkeys(api for summary in group_summaries for api in summary.api_list)
             )
             similar_groups.append(
                 SimilarGroup(
@@ -199,8 +197,7 @@ def scan_documents(docs_dir: Path, workers: int = 1) -> ScanResult:
     # 步骤2：每个文档单独调用 MiniMax，workers 只控制并发数。
     actual_workers = min(workers, len(shallow_documents))
     print(
-        f"[扫描] 单文档独立请求: {len(shallow_documents)} 次，"
-        f"并发 {actual_workers} workers",
+        f"[扫描] 单文档独立请求: {len(shallow_documents)} 次，并发 {actual_workers} workers",
         flush=True,
     )
     summaries_by_filename: dict[str, DocSummary] = {}

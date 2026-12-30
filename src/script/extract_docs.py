@@ -1640,6 +1640,7 @@ def _string_list(value: Any) -> list[str]:
         return []
     values = value if isinstance(value, list) else [value]
     normalized: list[str] = []
+    text: str | None
     for item in values:
         if isinstance(item, Mapping) and ("field" in item or "reason" in item):
             field = _stringify(item.get("field"), optional=True)
@@ -2509,12 +2510,12 @@ def is_completed_batch_output(document_path: Path, output_path: Path) -> bool:
         validate_ready_for_ingest(result)
         source = result["source"]
         markdown = document_path.read_text(encoding="utf-8")
-        return (
+        return bool(
             source["source_path"] == str(document_path.resolve())
             and source["content_hash"] == calculate_content_hash(markdown)
             and result["source_markdown"] == markdown
         )
-    except (ExtractionError, OSError, UnicodeDecodeError, yaml.YAMLError, TypeError, KeyError):
+    except ExtractionError, OSError, UnicodeDecodeError, yaml.YAMLError, TypeError, KeyError:
         return False
 
 

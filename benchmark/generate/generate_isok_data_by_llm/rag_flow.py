@@ -57,7 +57,7 @@ class RagIdDocumentStore:
 
 def _build_context(documents: list[RagIdDocument], max_chars: int) -> str:
     """在统一字符预算内组合按 ID 精确取得的内部文档。"""
-    sections = []
+    sections: list[str] = []
     used_chars = 0
     for index, document in enumerate(documents, 1):
         section = (

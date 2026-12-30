@@ -7,9 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import zvec
-
 import yaml
+import zvec
 
 
 class RagSchemaDefinitionError(ValueError):
@@ -75,12 +74,12 @@ class RagSchemaDefinition:
         if set(expected_vectors) != set(actual_vectors):
             raise RagSchemaDefinitionError("Zvec vector 字段与绑定 Schema 不一致")
         for name, expected in expected_vectors.items():
-            actual = actual_vectors[name]
+            vector = actual_vectors[name]
             expected_dimension = (
                 dimension if expected.get("dimension_from") else expected["dimension"]
             )
-            metric = getattr(actual.index_param, "metric_type", None)
-            if actual.data_type.name != expected["type"] or actual.dimension != expected_dimension:
+            metric = getattr(vector.index_param, "metric_type", None)
+            if vector.data_type.name != expected["type"] or vector.dimension != expected_dimension:
                 raise RagSchemaDefinitionError(f"Zvec vector {name!r} 类型或维度不一致")
             if metric is None or metric.name != expected["metric"]:
                 raise RagSchemaDefinitionError(f"Zvec vector {name!r} metric 不一致")

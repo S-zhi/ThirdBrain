@@ -67,7 +67,7 @@ class RedisDatabase:
         silent 返回 None）。
         """
         if not self._settings.enabled:
-            logger.info("redis.disabled url=%s", self._settings.url)
+            logger.info("redis.disabled")
             return False
         if self._client is not None:
             return True
@@ -80,12 +80,11 @@ class RedisDatabase:
                 decode_responses=True,
             )
             await self._client.ping()
-            logger.info("redis.connected url=%s", self._settings.url)
+            logger.info("redis.connected")
             return True
         except (RedisError, OSError) as error:
             logger.warning(
-                "redis.connect_failed url=%s error_type=%s",
-                self._settings.url,
+                "redis.connect_failed error_type=%s",
                 type(error).__name__,
             )
             self._client = None
@@ -147,7 +146,7 @@ class RedisDatabase:
                 continue
             try:
                 result.append(int(raw))
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 result.append(None)
         return result
 

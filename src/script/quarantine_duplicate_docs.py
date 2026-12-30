@@ -9,6 +9,7 @@ import re
 import shutil
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TypedDict
 from uuid import uuid4
 
 from src.doc_sync import load_document_sync_config
@@ -110,7 +111,13 @@ def run(config_path: Path, source_id: str, *, apply: bool) -> Path:
         if adapter.is_allowed_uri(uri):  # type: ignore[attr-defined]
             groups.setdefault(uri, []).append(path)
 
-    duplicate_groups: list[dict[str, object]] = []
+    class DuplicateGroup(TypedDict):
+        canonical_uri: str
+        document_id: str
+        kept_path: str
+        quarantine_paths: list[str]
+
+    duplicate_groups: list[DuplicateGroup] = []
     for uri, paths in sorted(groups.items()):
         if len(paths) < 2:
             continue
@@ -216,7 +223,9 @@ def run(config_path: Path, source_id: str, *, apply: bool) -> Path:
     )
     report["removed_empty_directories"] = removed_dirs
     report["state_entries_after"] = len(rebuilt_entries)
-    report["state_path"] = _relative_to_workspace(storage.state_path(source.id), config.workspace_root)
+    report["state_path"] = _relative_to_workspace(
+        storage.state_path(source.id), config.workspace_root
+    )
     write_json_atomic(manifest_path, report)
     return manifest_path
 

@@ -137,9 +137,9 @@ def _load_resume_state(
             continue
         completed_records.setdefault(identity, []).append((index, record))
 
-    completed_counts = Counter()
+    completed_counts: Counter[str] = Counter()
     retry_limits: dict[str, list[int]] = {}
-    kept_indexes = set()
+    kept_indexes: set[int] = set()
     for identity, expected_count in input_counts.items():
         completed = completed_records.get(identity, [])
         retries = retry_records.get(identity, [])

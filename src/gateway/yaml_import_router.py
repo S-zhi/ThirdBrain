@@ -2,21 +2,28 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, cast
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
+from src.gateway.auth import require_service_auth
 from src.gateway.schemas import GatewayError
 from src.gateway.yaml_import_schemas import (
     BatchYamlImportRequest,
     BatchYamlImportResponse,
+    YamlImportBatchStatus,
+    YamlImportItemStatus,
     YamlImportResult,
 )
 from src.service import YamlImportCommand, YamlImportService
 from src.service.yaml_import_service import YamlImportItemResult
 
-router = APIRouter(prefix="/api/v1/admin/yaml-imports", tags=["YAML 文档导入"])
+router = APIRouter(
+    prefix="/api/v1/admin/yaml-imports",
+    tags=["YAML 文档导入"],
+    dependencies=[Depends(require_service_auth)],
+)
 
 
 def get_yaml_import_service(request: Request) -> YamlImportService:
@@ -27,7 +34,7 @@ def get_yaml_import_service(request: Request) -> YamlImportService:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="YAML import service is unavailable",
         )
-    return service
+    return cast(YamlImportService, service)
 
 
 def _to_item_response(
@@ -46,7 +53,7 @@ def _to_item_response(
         custom_id=result.custom_id,
         file_path=result.file_path,
         collection=result.collection,
-        status=result.status.value,
+        status=YamlImportItemStatus(result.status.value),
         schema_version=result.schema_version,
         inserted_id=result.inserted_id,
         error=error,
@@ -75,12 +82,9 @@ async def import_yaml_batch(
     result = await service.import_batch(commands)
     return BatchYamlImportResponse(
         request_id=request_id,
-        status=result.status.value,
+        status=YamlImportBatchStatus(result.status.value),
         succeeded_count=result.succeeded_count,
         duplicate_count=result.duplicate_count,
         failed_count=result.failed_count,
-        results=[
-            _to_item_response(item_result, request_id)
-            for item_result in result.results
-        ],
+        results=[_to_item_response(item_result, request_id) for item_result in result.results],
     )

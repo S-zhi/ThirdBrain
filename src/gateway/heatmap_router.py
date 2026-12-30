@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from typing import Annotated
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
@@ -20,10 +21,6 @@ router = APIRouter(
     tags=["Heatmap"],
     dependencies=[Depends(require_service_auth)],
 )
-
-#: target_url 占位符。后续替换为该 API 在 Link Graph Explorer 中的
-#: 节点详情页 URL。
-PLACEHOLDER_TARGET_URL = "https://www.google.com"
 
 #: top_n 上下界。前端默认 100；上限 1000 防止误请求拉爆 Redis。
 _DEFAULT_TOP_N = 100
@@ -38,7 +35,7 @@ class HeatmapDataEntry(BaseModel):
     hits: int = Field(..., description="该 API 在 Redis 中的累计命中次数")
     x: int = Field(..., description="0-indexed 排名；与 y 一一对应，便于 ECharts 绑定 dataIndex")
     y: int = Field(..., description="= hits；ECharts value 轴直接用 y")
-    target_url: str = Field(..., description="点击跳转占位；后续替换为来源页面 URL")
+    target_url: str = Field(..., description="在同源查询页中预填 API 标识符")
 
 
 class HeatmapDataResponse(BaseModel):
@@ -73,7 +70,7 @@ def _to_entry(index: int, entry: HeatmapEntry) -> HeatmapDataEntry:
         hits=entry.hits,
         x=index,
         y=entry.hits,
-        target_url=PLACEHOLDER_TARGET_URL,
+        target_url="/web/?q=" + quote(entry.api_id, safe=""),
     )
 
 

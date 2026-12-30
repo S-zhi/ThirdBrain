@@ -181,7 +181,7 @@ SIMD_NAMESPACE_PREFIX = "com.huawei.cann.ascendc.op"
 SIMD_CATEGORY_BY_DIRECTORY = {"工具函数": "function"}
 
 # 其他模块的 namespace 推断规则（基于 URL 路径归属 + 产品约定猜测）
-SIMT_NAMESPACE_PREFIX = "com.huawei.cann.ascendc.op"   # SIMT 与 SIMD 同属 Ascend C, 共用 prefix
+SIMT_NAMESPACE_PREFIX = "com.huawei.cann.ascendc.op"  # SIMT 与 SIMD 同属 Ascend C, 共用 prefix
 UTILS_NAMESPACE_PREFIX = "com.huawei.cann.ascendc.utils"
 AICPU_NAMESPACE_PREFIX = "com.huawei.cann.ascendc.aicpu"
 APPENDIX_NAMESPACE_PREFIX = "com.huawei.cann.ascendc.appendix"

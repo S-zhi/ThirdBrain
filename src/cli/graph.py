@@ -23,6 +23,8 @@ from src.dao.mongo.database import MongoDatabase
 from src.knowledge.graph import (
     BROKEN_EDGE_THRESHOLD,
     DEFAULT_BATCH_SIZE,
+    BuildStats,
+    GraphEdge,
     MongoRelationGraphStore,
     RelationGraphBuilder,
     compute_graph_stats,
@@ -154,7 +156,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _stats_to_payload(
-    stats,
+    stats: BuildStats,
     *,
     written: int,
     dry_run: bool,
@@ -195,7 +197,7 @@ async def _run_build(args: argparse.Namespace) -> dict[str, object]:
             return _stats_to_payload(stats, written=0, dry_run=True, cleared=0)
 
         written = 0
-        batch: list = []
+        batch: list[GraphEdge] = []
         for edge in edges:
             batch.append(edge)
             if len(batch) >= args.batch_size:
@@ -309,6 +311,7 @@ async def _run_export(args: argparse.Namespace) -> dict[str, object]:
             out_dir.mkdir(parents=True, exist_ok=True)
 
             batch_size = int(args.batch_size)
+            batches: list[dict[str, object]] = []
             manifest = {
                 "scope": {
                     "wiki_id": args.wiki_id,
@@ -317,7 +320,7 @@ async def _run_export(args: argparse.Namespace) -> dict[str, object]:
                 },
                 "batch_size": batch_size,
                 "broken_edge_threshold": BROKEN_EDGE_THRESHOLD,
-                "batches": [],
+                "batches": batches,
                 "total_edges": 0,
             }
             cumulative_edges = 0
@@ -332,11 +335,11 @@ async def _run_export(args: argparse.Namespace) -> dict[str, object]:
                 file_path = out_dir / file_name
                 payload = batch.to_payload()
 
-                def _write_one(payload: dict, path: Path) -> None:
+                def _write_one(payload: dict[str, object], path: Path) -> None:
                     _write_atomic_text(path, json.dumps(payload, ensure_ascii=False, indent=2))
 
                 await asyncio.to_thread(_write_one, payload, file_path)
-                manifest["batches"].append(
+                batches.append(
                     {
                         "index": batch.batch_index,
                         "file": file_name,
@@ -356,7 +359,7 @@ async def _run_export(args: argparse.Namespace) -> dict[str, object]:
             return {
                 "mode": "batched",
                 "output_dir": str(out_dir),
-                "batch_count": len(manifest["batches"]),
+                "batch_count": len(batches),
                 "total_edges": cumulative_edges,
                 "batch_size": batch_size,
             }
@@ -412,7 +415,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
                 return 0
             # 单文件模式
-            text = result["text"]
+            text = str(result["text"])
             if args.output:
                 _write_atomic_text(Path(args.output), text)
                 print(

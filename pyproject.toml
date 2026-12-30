@@ -1,8 +1,8 @@
 [project]
 name = "ragwithcoldapidocument"
-version = "0.1.0"
-description = "Add your description here"
-requires-python = ">=3.14"
+version = "1.0.0"
+description = "Version-scoped API document retrieval and Knowledge Wiki gateway"
+requires-python = ">=3.14,<3.15"
 dependencies = [
     "beautifulsoup4>=4.12",
     "dashscope>=1.26.4",
@@ -19,31 +19,36 @@ dependencies = [
     "pyyaml>=6.0.3",
     "redis[hiredis]>=5.0",
     "rank-bm25>=0.2.2",
-    "sentence-transformers>=5.6.1",
     "sqlmodel>=0.0.39",
     "uvicorn>=0.32",
     "zvec>=0.6.0",
 ]
+
+[project.optional-dependencies]
+local = ["sentence-transformers>=5.6.1"]
 
 [dependency-groups]
 dev = [
     "pytest>=8",
     "pytest-asyncio>=1",
     "ruff>=0.16",
+    "mypy>=1.19",
+    "types-pyyaml",
 ]
 
 [tool.ruff]
 line-length = 100
 target-version = "py314"
 
+[tool.mypy]
+explicit_package_bases = true
+plugins = ["pydantic.mypy"]
+
 [tool.pytest.ini_options]
 # 默认只跑 unit；integration / benchmark 需要各自显式指定
 testpaths = ["tests/unit"]
+pythonpath = ["."]
 asyncio_mode = "auto"
 addopts = [
     "-ra",
-    "--ignore=tests/unit/test_mongo_dao.py",
-    "--ignore=tests/unit/test_embedder.py",
-    "--ignore=tests/unit/test_directory_ingest.py",
-    "--ignore=tests/unit/test_doc_sync_hiascend.py",
 ]

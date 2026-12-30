@@ -9,13 +9,14 @@
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Protocol
 
 import zvec
 
-from src.dao.emb.embedder import Embedder
+from src.dao.emb.embedder import Embedder, Mode
 from src.dao.emb.exceptions import SearchError
 from src.dao.emb.schema import (
     FIELD_API_ID,
@@ -52,25 +53,24 @@ def _esc(s: str) -> str:
 # Dataclass
 # ---------------------------------------------------------------------------
 
+
 @dataclass
 class SearchQuery:
     """用户的一次检索意图。
 
     字段语义：
     - ``text``: 原始查询字符串（必填）。
-    - ``namespace``: 限定 namespace；为空时**不**加 namespace 过滤，
-      召回会跨 namespace 命中 — 当前架构约定（architecture §11.2）**强烈建议**
-      caller 显式指定，避免跨 namespace 误召回。
-    - ``version`` / ``language``: 同理，可选硬过滤。
+    - ``namespace`` 与 ``version`` 为必填查询范围，``language`` 可选。
     - ``include_deprecated``: 默认 ``False``，filter 自动加 ``deprecated=false``；
       真要看弃用 API 时才传 True。
     - ``topk``: 单路召回 top-K；RRF 融合后仍是 K 条（不算两路之和）。
     """
+
     text: str
-    namespace: str | None = None        # 限定命名空间（architecture §11.2 强制要求）
-    version: str | None = None          # 限定版本
-    language: str | None = None         # 限定语言
-    include_deprecated: bool = False    # 默认排除弃用
+    namespace: str | None = None  # 限定命名空间（architecture §11.2 强制要求）
+    version: str | None = None  # 限定版本
+    language: str | None = None  # 限定语言
+    include_deprecated: bool = False  # 默认排除弃用
     topk: int = 10
 
 
@@ -82,6 +82,7 @@ class SearchResult:
     - ``score``: RRF 融合后的分数（dense + sparse 累加），**不是**原始余弦距离。
     - ``fields``: doc 的 fields 字典（**已展开**为普通 dict）。
     """
+
     doc_id: str
     score: float
     fields: dict[str, Any] = field(default_factory=dict)
@@ -90,6 +91,7 @@ class SearchResult:
 # ---------------------------------------------------------------------------
 # 过滤字符串构造
 # ---------------------------------------------------------------------------
+
 
 def _build_filter(q: SearchQuery) -> str | None:
     """根据 :class:`SearchQuery` 拼出 Zvec filter 字符串。
@@ -136,6 +138,7 @@ def _join_filters(*parts: str | None) -> str:
 # ---------------------------------------------------------------------------
 # RRF（纯函数，从 searcher 里独立出来方便单测）
 # ---------------------------------------------------------------------------
+
 
 def rrf(
     results_lists: list[list[SearchResult]],
@@ -186,10 +189,24 @@ def rrf(
 # 检索主函数
 # ---------------------------------------------------------------------------
 
+
+class QueryCollection(Protocol):
+    def query(self, *, queries: zvec.Query | None = None, topk: int, filter: str | None) -> Any: ...
+
+
+class DenseEncoder(Protocol):
+    def embed_dense(self, text: str, mode: Mode = "document") -> list[float]: ...
+
+
 def search_by_name(
-    coll: zvec.Collection,
+    coll: QueryCollection,
     name: str,
     topk: int = 10,
+    *,
+    namespace: str | None = None,
+    version: str | None = None,
+    language: str | None = None,
+    include_deprecated: bool = False,
 ) -> list[SearchResult]:
     """短路精确匹配：先 ``name = name``，失败再 ``api_id = name``。
 
@@ -209,19 +226,22 @@ def search_by_name(
     if not _NAME_LIKE_RE.match(name) or _HAS_SPACE_RE.search(name):
         return []
 
+    query = SearchQuery(name, namespace, version, language, include_deprecated, topk)
+    _require_versioned_scope(query)
+    scope = _build_filter(query)
     # 先试 name
-    raw = coll.query(filter=f"{FIELD_NAME} = '{_esc(name)}'", topk=topk)
+    raw = coll.query(filter=_join_filters(f"{FIELD_NAME} = '{_esc(name)}'", scope), topk=topk)
     res = _to_results(raw)
     if res:
         return res
 
     # 再试 api_id（用户可能输入完整 chunk_id）
-    raw = coll.query(filter=f"{FIELD_API_ID} = '{_esc(name)}'", topk=topk)
+    raw = coll.query(filter=_join_filters(f"{FIELD_API_ID} = '{_esc(name)}'", scope), topk=topk)
     return _to_results(raw)
 
 
 def search_exact_name(
-    coll: zvec.Collection,
+    coll: QueryCollection,
     query: SearchQuery,
 ) -> list[SearchResult]:
     """在强制版本范围内按 name 或完整 api_id 做单路精确查询。"""
@@ -241,9 +261,9 @@ def search_exact_name(
 
 
 def search_dense(
-    coll: zvec.Collection,
+    coll: QueryCollection,
     query: SearchQuery,
-    embedder: Embedder,
+    embedder: DenseEncoder,
 ) -> list[SearchResult]:
     """在强制版本范围内仅执行 dense 语义召回。"""
     if not query.text or not query.text.strip():
@@ -270,7 +290,7 @@ def search_dense(
 
 
 def search(
-    coll: zvec.Collection,
+    coll: QueryCollection,
     query: SearchQuery,
     embedder: Embedder,
 ) -> list[SearchResult]:
@@ -294,11 +314,20 @@ def search(
     if not query.text or not query.text.strip():
         raise SearchError("query.text 不能为空")
 
+    _require_versioned_scope(query)
     flt = _build_filter(query)
 
     # 短路：query 像精确 API 名 → 先试 search_by_name，命中就直接返回
     if _NAME_LIKE_RE.match(query.text) and not _HAS_SPACE_RE.search(query.text):
-        by_name = search_by_name(coll, query.text, topk=query.topk)
+        by_name = search_by_name(
+            coll,
+            query.text,
+            topk=query.topk,
+            namespace=query.namespace,
+            version=query.version,
+            language=query.language,
+            include_deprecated=query.include_deprecated,
+        )
         if by_name:
             return by_name
         # 短路没命中（比如 chunk_id 是大写、用户输入小写），
@@ -350,6 +379,7 @@ def search(
 # Zvec 返回值 → SearchResult 转换
 # ---------------------------------------------------------------------------
 
+
 def _to_results(raw: Any) -> list[SearchResult]:
     """把 zvec 的 query 返回值转成 :class:`SearchResult` 列表。
 
@@ -361,11 +391,11 @@ def _to_results(raw: Any) -> list[SearchResult]:
         return []
 
     # fetch 风格:{doc_id: doc-like}
-    if isinstance(raw, dict) and all(
-        isinstance(v, dict) or hasattr(v, "id") for v in raw.values()
-    ):
+    if isinstance(raw, dict):
         items = list(raw.values())
-    elif isinstance(raw, (list, tuple)) or (hasattr(raw, "__iter__") and not isinstance(raw, (str, bytes, dict))):
+    elif isinstance(raw, (list, tuple)) or (
+        hasattr(raw, "__iter__") and not isinstance(raw, (str, bytes, dict))
+    ):
         try:
             items = list(raw)
         except TypeError:
@@ -384,12 +414,20 @@ def _to_results(raw: Any) -> list[SearchResult]:
             score = getattr(item, "score", 0.0) or 0.0
             fields = getattr(item, "fields", None) or {}
 
-        if doc_id is None:
+        if doc_id is None or not str(doc_id).strip():
+            continue
+        try:
+            numeric_score = float(score)
+        except ValueError, TypeError, OverflowError:
+            continue
+        if not math.isfinite(numeric_score):
             continue
 
-        out.append(SearchResult(
-            doc_id=str(doc_id),
-            score=float(score),
-            fields=dict(fields) if isinstance(fields, dict) else {},
-        ))
+        out.append(
+            SearchResult(
+                doc_id=str(doc_id),
+                score=numeric_score,
+                fields=dict(fields) if isinstance(fields, dict) else {},
+            )
+        )
     return out

@@ -1,7 +1,7 @@
 """向量生成：Embedder ABC + Bailian（云） + Local（本地）。
 
 设计要点：
-- ``BailianEmbedder``：dense / sparse 均走 Zvec 官方 Qwen DashScope 封装。
+- ``BailianEmbedder``：dense / sparse 均走 DashScope SDK。
 - ``LocalEmbedder``：dense 走 sentence-transformers，sparse 也走本地 TF-IDF。
 - ``TFIDFSparseEncoder``：无 jieba 依赖的稀疏编码器（中文用 2-gram 字符切分）。
 - 2048 维是当前生产配置；DashScope v3/v4 合法维度为
@@ -14,9 +14,10 @@ import hashlib
 import math
 import re
 import threading
+import time
 from abc import ABC, abstractmethod
 from collections import Counter
-from typing import Literal
+from typing import Any, Literal
 
 from config import get_dashscope_api_key
 from src.dao.emb.exceptions import EmbedderError
@@ -24,6 +25,7 @@ from src.dao.emb.exceptions import EmbedderError
 # 可选依赖：sentence-transformers（仅 LocalEmbedder 用）
 try:
     from sentence_transformers import SentenceTransformer  # type: ignore
+
     _HAS_SENTENCE_TRANSFORMERS = True
 except ImportError:
     _HAS_SENTENCE_TRANSFORMERS = False
@@ -36,6 +38,7 @@ Mode = Literal["query", "document"]
 # 抽象接口
 # ---------------------------------------------------------------------------
 
+
 class Embedder(ABC):
     """向量生成接口。dense + sparse 双路。
 
@@ -45,7 +48,7 @@ class Embedder(ABC):
     - 可选 :meth:`fit_sparse`：用一批语料预训练 sparse encoder（默认 no-op）。
 
     :class:`BailianEmbedder` 和 :class:`LocalEmbedder` 是两个实现：
-    - Bailian: dense / sparse 均走 Zvec 官方 Qwen DashScope 封装。
+    - Bailian: dense / sparse 均走 DashScope SDK。
     - Local: dense 走 sentence-transformers（本地），sparse 复用本地 TF-IDF。
     """
 
@@ -89,6 +92,7 @@ class Embedder(ABC):
 # ---------------------------------------------------------------------------
 # TF-IDF 稀疏编码器（共享给 Bailian + Local）
 # ---------------------------------------------------------------------------
+
 
 class TFIDFSparseEncoder:
     """纯 Python TF-IDF 稀疏编码器。无 jieba 依赖（中文走字符 n-gram）。
@@ -233,71 +237,81 @@ class TFIDFSparseEncoder:
 # 百炼 Embedder
 # ---------------------------------------------------------------------------
 
-class BailianEmbedder(Embedder):
-    """通过 Zvec 官方 Qwen 封装生成 DashScope dense / sparse 向量。"""
 
-    def __init__(
-        self,
-        model: str,
-        dimension: int,
-        max_retries: int = 3,
-        timeout: int = 30,
-    ) -> None:
-        """构造 query/document 两组官方 Qwen dense / sparse embedding 函数。"""
+class BailianEmbedder(Embedder):
+    """通过 DashScope SDK 请求 Qwen 向量，按配置限制超时与重试。"""
+
+    def __init__(self, model: str, dimension: int, max_retries: int = 3, timeout: int = 30) -> None:
+        self._api_key = get_dashscope_api_key()
         self._model = model
         self._dim = dimension
-        self._max_retries = max_retries
+        self._attempts = max(1, max_retries)
         self._timeout = timeout
-        api_key = get_dashscope_api_key()
-
         try:
-            from zvec import QwenDenseEmbedding, QwenSparseEmbedding
+            from dashscope import TextEmbedding  # type: ignore[import-untyped]
+        except ImportError as error:
+            raise EmbedderError("dashscope 未安装") from error
+        self._call = TextEmbedding.call
 
-            self._dense = {
-                mode: QwenDenseEmbedding(
-                    dimension=dimension,
-                    model=model,
-                    api_key=api_key,
+    def _request(self, text: str, mode: Mode, output: str) -> dict[str, Any]:
+        for attempt in range(self._attempts):
+            try:
+                response = self._call(
+                    model=self._model,
+                    api_key=self._api_key,
+                    input=text,
+                    dimension=self._dim,
+                    output_type=output,
                     text_type=mode,
+                    request_timeout=self._timeout,
                 )
-                for mode in ("query", "document")
-            }
-            self._sparse = {
-                mode: QwenSparseEmbedding(
-                    dimension=dimension,
-                    model=model,
-                    api_key=api_key,
-                    encoding_type=mode,
-                )
-                for mode in ("query", "document")
-            }
-        except (ImportError, TypeError, ValueError) as e:
-            raise EmbedderError(f"Zvec Qwen embedding 初始化失败: {e}") from e
+            except OSError, TimeoutError:
+                pass
+            else:
+                status = response.status_code
+                if status == 200:
+                    payload = response.output
+                    rows = payload.get("embeddings") if isinstance(payload, dict) else None
+                    if isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict):
+                        return rows[0]
+                    raise EmbedderError("百炼响应缺少唯一的 embedding")
+                if 400 <= status < 500 and status != 429:
+                    raise EmbedderError(f"百炼 4xx 请求失败 HTTP {status}")
+            if attempt + 1 < self._attempts:
+                time.sleep(min(2.0, 0.1 * 2**attempt))
+        raise EmbedderError("百炼请求重试耗尽")
 
     def embed_dense(self, text: str, mode: Mode = "document") -> list[float]:
-        """调用对应 mode 的 Zvec QwenDenseEmbedding 生成稠密向量。"""
-        try:
-            return self._dense[mode].embed(text)
-        except (TypeError, ValueError, RuntimeError) as e:
-            raise EmbedderError(f"Qwen dense embedding 失败: {e}") from e
+        vector = self._request(text, mode, "dense").get("embedding")
+        if not isinstance(vector, list):
+            raise EmbedderError("百炼响应缺少 dense 向量")
+        if len(vector) != self._dim:
+            raise EmbedderError(f"dense 维度不匹配，期望 {self._dim}，实际 {len(vector)}")
+        return [float(value) for value in vector]
 
     def embed_sparse(self, text: str, mode: Mode = "document") -> dict[int, float]:
-        """调用对应 mode 的 Zvec QwenSparseEmbedding 生成稀疏向量。"""
+        if not text.strip():
+            return {}
+        items = self._request(text, mode, "sparse").get("sparse_embedding")
+        if not isinstance(items, list):
+            raise EmbedderError("百炼响应缺少 sparse 向量")
         try:
-            return self._sparse[mode].embed(text)
-        except (TypeError, ValueError, RuntimeError) as e:
-            raise EmbedderError(f"Qwen sparse embedding 失败: {e}") from e
-
-    def fit_sparse(self, corpus: list[str]) -> None:
-        """Qwen sparse 无需本地拟合，保留 no-op 以兼容统一接口。"""
+            return {
+                int(item["index"]): float(item["value"])
+                for item in items
+                if float(item["value"]) > 0
+            }
+        except (KeyError, ValueError, TypeError) as error:
+            raise EmbedderError("百炼 sparse 向量格式错误") from error
 
     def close(self) -> None:
-        """释放资源；Zvec Qwen embedding 函数不持有需关闭的连接。"""
+        """SDK 无需关闭客户端。"""
 
 
 # ---------------------------------------------------------------------------
 # 本地 Embedder
 # ---------------------------------------------------------------------------
+
 
 class LocalEmbedder(Embedder):
     """dense 走 sentence-transformers（本地），sparse 复用本地 :class:`TFIDFSparseEncoder`。
@@ -342,7 +356,7 @@ class LocalEmbedder(Embedder):
         """
         if self._model is None:
             with self._model_lock:
-                if self._model is None:   # double-check locking
+                if self._model is None:  # double-check locking
                     self._model = SentenceTransformer(self._model_name)
         return self._model
 
@@ -356,7 +370,9 @@ class LocalEmbedder(Embedder):
             EmbedderError: 模型输出维度与配置不匹配。
         """
         model = self._ensure_model()
-        vec = model.encode(text, convert_to_numpy=True, normalize_embeddings=False).tolist()
+        vec: list[float] = model.encode(
+            text, convert_to_numpy=True, normalize_embeddings=False
+        ).tolist()
         if len(vec) != self._dim:
             raise EmbedderError(
                 f"sentence-transformers 模型 {self._model_name} 输出 {len(vec)} 维，"
@@ -387,6 +403,7 @@ class LocalEmbedder(Embedder):
 # 工厂
 # ---------------------------------------------------------------------------
 
+
 def build_embedder() -> Embedder:
     """根据 :class:`EmbedderConfig.type` 选合适的实现。
 
@@ -400,6 +417,7 @@ def build_embedder() -> Embedder:
             （也可能是底层构造时 dashscope 缺失 / API key 缺失等。）
     """
     from config import get_config  # 避免循环 import
+
     cfg = get_config()
     if cfg.embedder.type == "bailian":
         b = cfg.embedder.bailian

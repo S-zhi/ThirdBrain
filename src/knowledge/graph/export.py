@@ -31,10 +31,18 @@ import json
 from collections import defaultdict
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import Any, Protocol
 
-if TYPE_CHECKING:
-    from src.knowledge.graph.storage import MongoRelationGraphStore
+from src.knowledge.graph.models import GraphEdge
+
+
+class EdgeStream(Protocol):
+    """导出只需要顺序读取分页，不需要总数。"""
+
+    def iter_edges_for_scope(
+        self, wiki_id: str, namespace: str, version: str, *, page_size: int
+    ) -> AsyncIterator[list[GraphEdge]]: ...
+
 
 DEFAULT_BATCH_SIZE = 1000
 
@@ -70,7 +78,7 @@ class GraphExportBatch:
         }
 
 
-def _edge_to_payload(edge) -> dict[str, Any]:
+def _edge_to_payload(edge: GraphEdge) -> dict[str, Any]:
     """单边序列化为 dict。"""
 
     return {
@@ -91,7 +99,7 @@ def _edge_to_payload(edge) -> dict[str, Any]:
 
 
 def _build_batch_payload(
-    edge_batch,
+    edge_batch: list[GraphEdge],
     *,
     scope: dict[str, str],
     batch_index: int,
@@ -140,7 +148,7 @@ def _build_batch_payload(
 
 
 async def export_graph_json(
-    store: MongoRelationGraphStore,
+    store: EdgeStream,
     wiki_id: str,
     namespace: str,
     version: str,
@@ -203,7 +211,7 @@ async def export_graph_json(
 
 
 async def iter_graph_export_batches(
-    store: MongoRelationGraphStore,
+    store: EdgeStream,
     wiki_id: str,
     namespace: str,
     version: str,
@@ -221,18 +229,6 @@ async def iter_graph_export_batches(
     if batch_size < 1:
         raise ValueError(f"batch_size 必须 >= 1，当前 {batch_size}")
     scope = {"wiki_id": wiki_id, "namespace": namespace, "version": version}
-    total_count = await store.count_edges(wiki_id, namespace, version)
-    if total_count == 0:
-        # 空图也产出一个空 batch，方便调用方写 manifest
-        yield GraphExportBatch(
-            scope=scope,
-            batch_index=0,
-            edge_count=0,
-            node_count=0,
-            is_last=True,
-        )
-        return
-
     batch_index = 0
     previous_batch = None
 

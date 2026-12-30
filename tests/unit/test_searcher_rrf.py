@@ -1,4 +1,5 @@
 """searcher.rrf() 单元测试。"""
+
 import pytest
 
 from src.dao.emb.searcher import SearchResult, rrf

@@ -87,7 +87,7 @@ def _item(
     status: ArtifactStatus = ArtifactStatus.ACTIVE,
     with_provenance: bool = True,
 ) -> KnowledgeItem:
-    provenance = ()
+    provenance: tuple[QueryEvidenceRef, ...] = ()
     if with_provenance:
         provenance = (
             QueryEvidenceRef(
@@ -242,8 +242,12 @@ def test_in_scope_status_matrix() -> None:
     """测试 KnowledgeQueryService._in_scope 方法针对各种 ArtifactStatus 及其选项的过滤行为。"""
     active_item = _item("concept:active", kind=ArtifactKind.CONCEPT, status=ArtifactStatus.ACTIVE)
     stale_item = _item("concept:stale", kind=ArtifactKind.CONCEPT, status=ArtifactStatus.STALE)
-    pending_item = _item("concept:pending", kind=ArtifactKind.CONCEPT, status=ArtifactStatus.PENDING_REVIEW)
-    archived_item = _item("concept:archived", kind=ArtifactKind.CONCEPT, status=ArtifactStatus.ARCHIVED)
+    pending_item = _item(
+        "concept:pending", kind=ArtifactKind.CONCEPT, status=ArtifactStatus.PENDING_REVIEW
+    )
+    archived_item = _item(
+        "concept:archived", kind=ArtifactKind.CONCEPT, status=ArtifactStatus.ARCHIVED
+    )
 
     # 1. status=ACTIVE -> 无论 include_stale 为何值，都应该在 Scope 内
     assert KnowledgeQueryService._in_scope(active_item, _options(include_stale=False)) is True
@@ -460,7 +464,9 @@ async def test_cross_namespace_provenance_is_filtered_out() -> None:
         namespace="",
         version="910beta3",
     )
-    item = item.model_copy(update={"provenance": (evidence_match, evidence_mismatch, evidence_empty)})
+    item = item.model_copy(
+        update={"provenance": (evidence_match, evidence_mismatch, evidence_empty)}
+    )
     service = KnowledgeQueryService(
         StaticReader(_hit(item, RetrievalChannel.EXACT)),
         EmptyRelationReader(),

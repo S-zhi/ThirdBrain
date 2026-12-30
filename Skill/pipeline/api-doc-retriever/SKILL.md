@@ -18,6 +18,8 @@ Take them only from explicit user input, repository configuration, imports, lock
 
 ## Query workflow
 
+Set `KNOWLEDGE_API_KEY` in the client process and point `COLD_API_BASE_URL` only at a trusted gateway. The client sends the key in the `X-API-Key` header. The same key permits administrative writes. Keep it out of prompts and command output.
+
 1. Locate this Skill directory and use `scripts/query_api_docs.py` from it.
 2. Select `name` for an API identifier or fully qualified API ID. Select `semantic` for a natural-language capability or behavior.
 3. Run one scoped query:

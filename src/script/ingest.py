@@ -93,8 +93,7 @@ class ApiDocumentRecord(BaseModel):
 
         if not normalized.get("title"):
             normalized["title"] = " ".join(
-                str(normalized.get(field) or "")
-                for field in ("name", "namespace", "description")
+                str(normalized.get(field) or "") for field in ("name", "namespace", "description")
             ).strip()
         return normalized
 
@@ -157,9 +156,7 @@ def _render_v21_body(document: dict[str, Any]) -> str:
     if description:
         sections.extend(["", "## Description", "", description])
     if prerequisites:
-        sections.extend(
-            ["", "## Prerequisites", "", *[f"- {item}" for item in prerequisites]]
-        )
+        sections.extend(["", "## Prerequisites", "", *[f"- {item}" for item in prerequisites]])
     if signature:
         sections.extend(["", "## Signature", "", "```cpp", signature, "```"])
     parameters_md = _render_parameter_markdown(
@@ -304,6 +301,41 @@ def _is_remote_source(source: str) -> bool:
     return urlparse(source).scheme.lower() in {"http", "https"}
 
 
+def discover_yaml_directory(directory: Path) -> list[str]:
+    """递归发现目录内的 YAML，拒绝指向目录外的符号链接。"""
+    root = directory.expanduser().resolve()
+    if not root.is_dir():
+        raise IngestInputError(f"目录不存在 {root}")
+    return sorted(
+        {
+            str(path.resolve())
+            for path in root.rglob("*")
+            if path.suffix.lower() in {".yaml", ".yml"}
+            and path.is_file()
+            and path.resolve().is_relative_to(root)
+        }
+    )
+
+
+def ingest_yaml_directory(
+    directory: Path,
+    *,
+    collection: str | None = None,
+    record_directory: Path = DEFAULT_RECORD_DIRECTORY,
+    dry_run: bool = False,
+    preview_limit: int = 1,
+) -> IngestResult:
+    """将各级目录的 YAML 作为同一批次摄取。"""
+    return run_ingest(
+        str(directory),
+        sub_directory="**",
+        collection=collection,
+        record_directory=record_directory,
+        dry_run=dry_run,
+        preview_limit=preview_limit,
+    )
+
+
 def discover_yaml_sources(source: str, sub_directory: str) -> list[str]:
     """发现远程 YAML、单个本地 YAML，或所有名为 Sub 的目录下的 YAML。"""
     if _is_remote_source(source):
@@ -317,6 +349,11 @@ def discover_yaml_sources(source: str, sub_directory: str) -> list[str]:
             raise IngestInputError(f"输入文件不是 YAML: {source_path}")
         return [str(source_path)]
 
+    if sub_directory == "**":
+        paths = discover_yaml_directory(source_path)
+        if not paths:
+            raise IngestInputError("目录及其子目录中没有 YAML 文件")
+        return paths
     if source_path.name.casefold() == sub_directory.casefold():
         sub_directories = [source_path]
     else:
@@ -357,10 +394,8 @@ def read_yaml_source(
     with urlopen(request, timeout=timeout_seconds) as response:
         content_length = response.headers.get("Content-Length")
         if content_length and int(content_length) > max_download_bytes:
-            raise IngestInputError(
-                f"远程 YAML 超过 {max_download_bytes} bytes: {content_length}"
-            )
-        payload = response.read(max_download_bytes + 1)
+            raise IngestInputError(f"远程 YAML 超过 {max_download_bytes} bytes: {content_length}")
+        payload: bytes = response.read(max_download_bytes + 1)
     if len(payload) > max_download_bytes:
         raise IngestInputError(f"远程 YAML 超过 {max_download_bytes} bytes")
     return payload.decode("utf-8")
@@ -471,8 +506,11 @@ def _finalize_status(record: IngestRunRecord) -> None:
     record.finished_at = datetime.now(UTC)
     record.failed_count = len(record.errors)
     if record.errors:
-        # Real errors (including in-batch duplicate rejections) → partial
-        record.status = "partial"
+        record.status = (
+            "partial"
+            if record.indexed_count or (record.dry_run and record.parsed_count)
+            else "failed"
+        )
     elif record.dry_run:
         record.status = "dry_run"
     elif record.parsed_count == 0:
@@ -518,9 +556,7 @@ def run_ingest(
         sources = discover_yaml_sources(source, sub_directory)
         run_record.discovered_count = len(sources)
     except Exception as error:  # noqa: BLE001
-        run_record.errors.append(
-            IngestError(source=source, stage="discover", message=str(error))
-        )
+        run_record.errors.append(IngestError(source=source, stage="discover", message=str(error)))
         sources = []
 
     for yaml_source in sources:
@@ -577,9 +613,7 @@ def run_ingest(
                     IngestError(source=document_id, stage="index", message=message)
                 )
         except Exception as error:  # noqa: BLE001
-            run_record.errors.append(
-                IngestError(source=source, stage="index", message=str(error))
-            )
+            run_record.errors.append(IngestError(source=source, stage="index", message=str(error)))
 
     _finalize_status(run_record)
     record_path = write_run_record(run_record, record_directory)

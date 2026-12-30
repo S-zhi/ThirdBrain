@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, cast
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import JSONResponse
 
+from src.gateway.auth import require_service_auth
 from src.gateway.rag_construction_schemas import (
     ConstructionStatus,
     IndexErrorResponse,
@@ -34,7 +35,11 @@ from src.service import (
     YamlArtifact,
 )
 
-router = APIRouter(prefix="/api/v1/admin/rag-construction", tags=["RAG 构建"])
+router = APIRouter(
+    prefix="/api/v1/admin/rag-construction",
+    tags=["RAG 构建"],
+    dependencies=[Depends(require_service_auth)],
+)
 
 
 def get_rag_construction_service(request: Request) -> RagConstructionService:
@@ -45,7 +50,7 @@ def get_rag_construction_service(request: Request) -> RagConstructionService:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="RAG construction service is unavailable",
         )
-    return service
+    return cast(RagConstructionService, service)
 
 
 def _error_response(error: RagConstructionError, request_id: str) -> JSONResponse:

@@ -6,25 +6,25 @@ DuplicateKeyError 幂等容错、发布重试、以及 abandon 状态机自愈�
 
 from __future__ import annotations
 
-import pytest
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
-from datetime import datetime, UTC
-from pymongo.errors import DuplicateKeyError, PyMongoError
 
-from src.knowledge.mongo_repository import MongoKnowledgeRepository, active_catalog_id
+import pytest
+from pymongo.errors import DuplicateKeyError
+
 from src.knowledge.models import (
-    SourceRevision,
+    ArtifactDraft,
     ArtifactRevision,
     ArtifactStatus,
     ArtifactType,
-    ArtifactDraft,
-    KnowledgeDocumentInput,
-    SourcePart,
-    stable_source_id,
     Confidence,
     EvidenceRef,
     KnowledgeClaim,
+    KnowledgeDocumentInput,
+    SourcePart,
+    SourceRevision,
 )
+from src.knowledge.mongo_repository import MongoKnowledgeRepository, active_catalog_id
 
 
 def _mock_document() -> KnowledgeDocumentInput:
@@ -103,7 +103,9 @@ def _mock_artifact_revision() -> ArtifactRevision:
 
 class TestMongoKnowledgeRepositoryPublish:
     @pytest.mark.asyncio
-    async def test_publish_already_published_returns_active(self) -> None:
+    async def test_publish_already_published_returns_active(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """如果 Staging state 已经是 "published"，直接幂等返回 active 记录。"""
         # Arrange
         mongo_mock = MagicMock()
@@ -120,8 +122,8 @@ class TestMongoKnowledgeRepositoryPublish:
         }
 
         # Mock collection find_one
-        repo._staging = MagicMock()
-        repo._staging.return_value.find_one = AsyncMock(return_value=staging_entry)
+        monkeypatch.setattr(repo, "_staging", MagicMock())
+        repo._staging().find_one = AsyncMock(return_value=staging_entry)
 
         # Act
         result = await repo.publish("stg_123")
@@ -131,7 +133,7 @@ class TestMongoKnowledgeRepositoryPublish:
         assert result[0].artifact_revision_id == artifact.artifact_revision_id
 
     @pytest.mark.asyncio
-    async def test_publish_abandoned_raises_error(self) -> None:
+    async def test_publish_abandoned_raises_error(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """如果 Staging state 已经是 "abandoned"，抛出 RuntimeError。"""
         # Arrange
         mongo_mock = MagicMock()
@@ -142,15 +144,17 @@ class TestMongoKnowledgeRepositoryPublish:
             "state": "abandoned",
         }
 
-        repo._staging = MagicMock()
-        repo._staging.return_value.find_one = AsyncMock(return_value=staging_entry)
+        monkeypatch.setattr(repo, "_staging", MagicMock())
+        repo._staging().find_one = AsyncMock(return_value=staging_entry)
 
         # Act & Assert
         with pytest.raises(RuntimeError, match="knowledge staging is not publishable: abandoned"):
             await repo.publish("stg_123")
 
     @pytest.mark.asyncio
-    async def test_publish_non_transaction_mode_success(self) -> None:
+    async def test_publish_non_transaction_mode_success(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """Standalone 模式下（不启用事务）正常发布成功。"""
         # Arrange
         mongo_mock = MagicMock()
@@ -171,18 +175,18 @@ class TestMongoKnowledgeRepositoryPublish:
         }
 
         # Mock collections
-        repo._staging = MagicMock()
-        repo._staging.return_value.find_one = AsyncMock(return_value=staging_entry)
-        repo._staging.return_value.update_one = AsyncMock()
+        monkeypatch.setattr(repo, "_staging", MagicMock())
+        repo._staging().find_one = AsyncMock(return_value=staging_entry)
+        repo._staging().update_one = AsyncMock()
 
-        repo._sources = MagicMock()
-        repo._sources.return_value.insert_one = AsyncMock()
+        monkeypatch.setattr(repo, "_sources", MagicMock())
+        repo._sources().insert_one = AsyncMock()
 
-        repo._artifacts = MagicMock()
-        repo._artifacts.return_value.insert_one = AsyncMock()
+        monkeypatch.setattr(repo, "_artifacts", MagicMock())
+        repo._artifacts().insert_one = AsyncMock()
 
-        repo._catalog = MagicMock()
-        repo._catalog.return_value.find_one_and_update = AsyncMock(return_value={"revision": 2})
+        monkeypatch.setattr(repo, "_catalog", MagicMock())
+        repo._catalog().find_one_and_update = AsyncMock(return_value={"revision": 2})
 
         # Act
         result = await repo.publish("stg_123")
@@ -192,24 +196,24 @@ class TestMongoKnowledgeRepositoryPublish:
         assert result[0].artifact_revision_id == artifact.artifact_revision_id
 
         # Verify calls
-        repo._sources.return_value.insert_one.assert_called_once()
-        repo._artifacts.return_value.insert_one.assert_called_once()
-        repo._catalog.return_value.find_one_and_update.assert_called_once()
-        repo._staging.return_value.update_one.assert_called_once()
+        repo._sources().insert_one.assert_called_once()
+        repo._artifacts().insert_one.assert_called_once()
+        repo._catalog().find_one_and_update.assert_called_once()
+        repo._staging().update_one.assert_called_once()
 
     @pytest.mark.asyncio
-    async def test_publish_transaction_mode_success(self) -> None:
+    async def test_publish_transaction_mode_success(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """多文档事务模式下，启动 session 并开启事务完成发布。"""
         # Arrange
         mongo_mock = MagicMock()
         mongo_mock.settings.use_transactions = True
 
         session_mock = AsyncMock()
-        mongo_mock.client.start_session = AsyncMock(return_value=session_mock)
+        mongo_mock.client.start_session = MagicMock(return_value=session_mock)
         # Use MagicMock context manager for transaction
         session_mock.__aenter__ = AsyncMock(return_value=session_mock)
         session_mock.__aexit__ = AsyncMock()
-        session_mock.start_transaction = MagicMock()
+        session_mock.start_transaction = AsyncMock(return_value=MagicMock())
 
         repo = MongoKnowledgeRepository(mongo_mock)
 
@@ -227,18 +231,18 @@ class TestMongoKnowledgeRepositoryPublish:
         }
 
         # Mock collections
-        repo._staging = MagicMock()
-        repo._staging.return_value.find_one = AsyncMock(return_value=staging_entry)
-        repo._staging.return_value.update_one = AsyncMock()
+        monkeypatch.setattr(repo, "_staging", MagicMock())
+        repo._staging().find_one = AsyncMock(return_value=staging_entry)
+        repo._staging().update_one = AsyncMock()
 
-        repo._sources = MagicMock()
-        repo._sources.return_value.insert_one = AsyncMock()
+        monkeypatch.setattr(repo, "_sources", MagicMock())
+        repo._sources().insert_one = AsyncMock()
 
-        repo._artifacts = MagicMock()
-        repo._artifacts.return_value.insert_one = AsyncMock()
+        monkeypatch.setattr(repo, "_artifacts", MagicMock())
+        repo._artifacts().insert_one = AsyncMock()
 
-        repo._catalog = MagicMock()
-        repo._catalog.return_value.find_one_and_update = AsyncMock(return_value={"revision": 2})
+        monkeypatch.setattr(repo, "_catalog", MagicMock())
+        repo._catalog().find_one_and_update = AsyncMock(return_value={"revision": 2})
 
         # Act
         result = await repo.publish("stg_123")
@@ -249,17 +253,19 @@ class TestMongoKnowledgeRepositoryPublish:
 
         # Verify session is passed and transaction is started
         mongo_mock.client.start_session.assert_called_once()
-        repo._sources.return_value.insert_one.assert_called_with(
+        repo._sources().insert_one.assert_called_with(
             {"_id": "sr_test_123", **source.model_dump(mode="python")}, session=session_mock
         )
-        repo._staging.return_value.update_one.assert_called_with(
+        repo._staging().update_one.assert_called_with(
             {"_id": "stg_123"},
             {"$set": {"state": "published", "reason": ""}},
             session=session_mock,
         )
 
     @pytest.mark.asyncio
-    async def test_publish_step1_duplicate_key_error_ignored(self) -> None:
+    async def test_publish_step1_duplicate_key_error_ignored(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """Step 1 遇到 DuplicateKeyError（即已经被并发写入或 retry）时应自动忽略，实现幂等。"""
         # Arrange
         mongo_mock = MagicMock()
@@ -279,23 +285,28 @@ class TestMongoKnowledgeRepositoryPublish:
             "artifact_revisions": [artifact.model_dump(mode="python")],
         }
 
-        repo._staging = MagicMock()
-        repo._staging.return_value.find_one = AsyncMock(return_value=staging_entry)
-        repo._staging.return_value.update_one = AsyncMock()
+        monkeypatch.setattr(repo, "_staging", MagicMock())
+        repo._staging().find_one = AsyncMock(return_value=staging_entry)
+        repo._staging().update_one = AsyncMock()
 
-        # Step 1 raises DuplicateKeyError
-        repo._sources = MagicMock()
-        repo._sources.return_value.insert_one = AsyncMock(
-            side_effect=DuplicateKeyError("Duplicate key")
+        # 重试时只允许相同修订。
+        monkeypatch.setattr(repo, "_sources", MagicMock())
+        repo._sources().find_one = AsyncMock(
+            return_value={"_id": source.source_revision_id, **source.model_dump(mode="python")}
         )
+        repo._sources().insert_one = AsyncMock(side_effect=DuplicateKeyError("Duplicate key"))
 
-        repo._artifacts = MagicMock()
-        repo._artifacts.return_value.insert_one = AsyncMock(
-            side_effect=DuplicateKeyError("Duplicate key")
+        monkeypatch.setattr(repo, "_artifacts", MagicMock())
+        repo._artifacts().find_one = AsyncMock(
+            return_value={
+                "_id": artifact.artifact_revision_id,
+                **artifact.model_dump(mode="python"),
+            }
         )
+        repo._artifacts().insert_one = AsyncMock(side_effect=DuplicateKeyError("Duplicate key"))
 
-        repo._catalog = MagicMock()
-        repo._catalog.return_value.find_one_and_update = AsyncMock(return_value={"revision": 2})
+        monkeypatch.setattr(repo, "_catalog", MagicMock())
+        repo._catalog().find_one_and_update = AsyncMock(return_value={"revision": 2})
 
         # Act
         result = await repo.publish("stg_123")
@@ -303,10 +314,12 @@ class TestMongoKnowledgeRepositoryPublish:
         # Assert
         assert len(result) == 1
         # Success since DuplicateKeyError was caught and ignored
-        repo._catalog.return_value.find_one_and_update.assert_called_once()
+        repo._catalog().find_one_and_update.assert_called_once()
 
     @pytest.mark.asyncio
-    async def test_publish_step2_retry_idempotency_pointers_match(self) -> None:
+    async def test_publish_step2_retry_idempotency_pointers_match(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """Step 2 find_one_and_update 冲突返回 None，但检查发现 catalog 确实已被此 staging 成功更新，继续完成 publish。"""
         # Arrange
         mongo_mock = MagicMock()
@@ -326,19 +339,19 @@ class TestMongoKnowledgeRepositoryPublish:
             "artifact_revisions": [artifact.model_dump(mode="python")],
         }
 
-        repo._staging = MagicMock()
-        repo._staging.return_value.find_one = AsyncMock(return_value=staging_entry)
-        repo._staging.return_value.update_one = AsyncMock()
+        monkeypatch.setattr(repo, "_staging", MagicMock())
+        repo._staging().find_one = AsyncMock(return_value=staging_entry)
+        repo._staging().update_one = AsyncMock()
 
-        repo._sources = MagicMock()
-        repo._sources.return_value.insert_one = AsyncMock()
+        monkeypatch.setattr(repo, "_sources", MagicMock())
+        repo._sources().insert_one = AsyncMock()
 
-        repo._artifacts = MagicMock()
-        repo._artifacts.return_value.insert_one = AsyncMock()
+        monkeypatch.setattr(repo, "_artifacts", MagicMock())
+        repo._artifacts().insert_one = AsyncMock()
 
         # Step 2 find_one_and_update returns None (optimistic lock fail on retry)
-        repo._catalog = MagicMock()
-        repo._catalog.return_value.find_one_and_update = AsyncMock(return_value=None)
+        monkeypatch.setattr(repo, "_catalog", MagicMock())
+        repo._catalog().find_one_and_update = AsyncMock(return_value=None)
 
         # But find_one (checking current catalog) reveals source_revision_id MATCHES ours!
         current_catalog = {
@@ -348,16 +361,16 @@ class TestMongoKnowledgeRepositoryPublish:
                 source.source_id: {
                     "source_revision_id": source.source_revision_id,
                 }
-            }
+            },
         }
-        repo._catalog.return_value.find_one = AsyncMock(return_value=current_catalog)
+        repo._catalog().find_one = AsyncMock(return_value=current_catalog)
 
         # Act
         result = await repo.publish("stg_123")
 
         # Assert
         assert len(result) == 1
-        repo._staging.return_value.update_one.assert_called_with(
+        repo._staging().update_one.assert_called_with(
             {"_id": "stg_123"},
             {"$set": {"state": "published", "reason": ""}},
             session=None,
@@ -366,7 +379,7 @@ class TestMongoKnowledgeRepositoryPublish:
 
 class TestMongoKnowledgeRepositoryAbandon:
     @pytest.mark.asyncio
-    async def test_abandon_published_raises_error(self) -> None:
+    async def test_abandon_published_raises_error(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """已经是 published 的 Staging 不能被 abandon。"""
         # Arrange
         mongo_mock = MagicMock()
@@ -376,15 +389,15 @@ class TestMongoKnowledgeRepositoryAbandon:
             "_id": "stg_123",
             "state": "published",
         }
-        repo._staging = MagicMock()
-        repo._staging.return_value.find_one = AsyncMock(return_value=staging_entry)
+        monkeypatch.setattr(repo, "_staging", MagicMock())
+        repo._staging().find_one = AsyncMock(return_value=staging_entry)
 
         # Act & Assert
         with pytest.raises(RuntimeError, match="published staging cannot be abandoned"):
             await repo.abandon("stg_123", "some reason")
 
     @pytest.mark.asyncio
-    async def test_abandon_normal_success(self) -> None:
+    async def test_abandon_normal_success(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """正常情况下（未发布成功且 catalog pointers 未改变）abandon 正确设置为 "abandoned" 状态。"""
         # Arrange
         mongo_mock = MagicMock()
@@ -397,26 +410,26 @@ class TestMongoKnowledgeRepositoryAbandon:
             "state": "staged",
             "source_revision": source.model_dump(mode="python"),
         }
-        repo._staging = MagicMock()
-        repo._staging.return_value.find_one = AsyncMock(return_value=staging_entry)
-        repo._staging.return_value.update_one = AsyncMock()
+        monkeypatch.setattr(repo, "_staging", MagicMock())
+        repo._staging().find_one = AsyncMock(return_value=staging_entry)
+        repo._staging().update_one = AsyncMock()
 
-        repo._catalog = MagicMock()
+        monkeypatch.setattr(repo, "_catalog", MagicMock())
         # Catalog is empty/doesn't match our source_revision_id
-        repo._catalog.return_value.find_one = AsyncMock(return_value=None)
+        repo._catalog().find_one = AsyncMock(return_value=None)
 
         # Act
         await repo.abandon("stg_123", "some failure")
 
         # Assert
-        repo._staging.return_value.update_one.assert_called_with(
-            {"_id": "stg_123"},
+        repo._staging().update_one.assert_called_with(
+            {"_id": "stg_123", "state": "staged"},
             {"$set": {"state": "abandoned", "reason": "some failure"}},
             session=None,
         )
 
     @pytest.mark.asyncio
-    async def test_abandon_self_heals_to_published(self) -> None:
+    async def test_abandon_self_heals_to_published(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """当 abandon 被调用，但检测到 catalog 的指针已经指向我们的 source_revision_id，说明 Step 2 实际已经成功发布，自愈标记 state="published"。"""
         # Arrange
         mongo_mock = MagicMock()
@@ -429,9 +442,9 @@ class TestMongoKnowledgeRepositoryAbandon:
             "state": "staged",
             "source_revision": source.model_dump(mode="python"),
         }
-        repo._staging = MagicMock()
-        repo._staging.return_value.find_one = AsyncMock(return_value=staging_entry)
-        repo._staging.return_value.update_one = AsyncMock()
+        monkeypatch.setattr(repo, "_staging", MagicMock())
+        repo._staging().find_one = AsyncMock(return_value=staging_entry)
+        repo._staging().update_one = AsyncMock()
 
         # Catalog already has our source_revision_id
         current_catalog = {
@@ -440,18 +453,31 @@ class TestMongoKnowledgeRepositoryAbandon:
                 source.source_id: {
                     "source_revision_id": source.source_revision_id,
                 }
-            }
+            },
         }
-        repo._catalog = MagicMock()
-        repo._catalog.return_value.find_one = AsyncMock(return_value=current_catalog)
+        monkeypatch.setattr(repo, "_catalog", MagicMock())
+        repo._catalog().find_one = AsyncMock(return_value=current_catalog)
 
         # Act
         await repo.abandon("stg_123", "some failure")
 
         # Assert
         # Instead of "abandoned", it self-heals to "published"!
-        repo._staging.return_value.update_one.assert_called_with(
+        repo._staging().update_one.assert_called_with(
             {"_id": "stg_123"},
             {"$set": {"state": "published", "reason": ""}},
             session=None,
         )
+
+
+@pytest.mark.parametrize("label", ["TransientTransactionError", "UnknownTransactionCommitResult"])
+def test_retryable_transaction_error_labels(label: str) -> None:
+    from pymongo.errors import OperationFailure
+
+    from src.dao.mongo._tracing import remap_pymongo_error
+    from src.dao.mongo.exceptions import DAOUnavailableError
+
+    error = OperationFailure("private", details={"errorLabels": [label]})
+    mapped = remap_pymongo_error(error)
+    assert isinstance(mapped, DAOUnavailableError)
+    assert "private" not in str(mapped)

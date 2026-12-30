@@ -1,5 +1,9 @@
+import os
 from pathlib import Path
+from typing import Any
+from uuid import uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 from pymongo import MongoClient
 
@@ -9,18 +13,17 @@ from src.main import app
 from src.service.yaml_import_service import YamlImportSettings
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-TARGET_YAML_PATH = (
-    PROJECT_ROOT
-    / "ingest/output/Sub/SIMD_API/其他数据类型/BinaryRepeatParams.yaml"
-)
-TARGET_COLLECTION = "ascendc_910beta3"
+TARGET_YAML_PATH = PROJECT_ROOT / "examples/demo.yaml"
+TARGET_COLLECTION = "demo_v1"
+pytestmark = pytest.mark.skipif(os.getenv("RUN_MONGO_LIVE") != "1", reason="需要 MongoDB")
 
 
-def test_binary_repeat_params_yaml_import_is_idempotent() -> None:
+def test_binary_repeat_params_yaml_import_is_idempotent(monkeypatch: pytest.MonkeyPatch) -> None:
     """通过真实 HTTP 接口导入同一个 YAML 两次并验证只保留一条记录。"""
-    import_settings = YamlImportSettings(
-        allowed_roots=(TARGET_YAML_PATH.parents[3],)
-    )
+    monkeypatch.setenv("KNOWLEDGE_API_KEY", "integration-key")
+    monkeypatch.setenv("RAG_MONGO_DATABASE", f"test_yaml_{uuid4().hex}")
+    monkeypatch.setenv("RAG_YAML_IMPORT_ALLOWED_ROOTS", '["./examples"]')
+    import_settings = YamlImportSettings()
     parsed_document = read_yaml_document(
         TARGET_YAML_PATH,
         max_file_bytes=import_settings.max_file_bytes,
@@ -28,7 +31,7 @@ def test_binary_repeat_params_yaml_import_is_idempotent() -> None:
     content_hash = parsed_document.payload["source"]["content_hash"]
     identity_filter = {"source.content_hash": content_hash}
     mongo_settings = MongoSettings()
-    mongo_client = MongoClient(
+    mongo_client: MongoClient[dict[str, Any]] = MongoClient(
         mongo_settings.uri.get_secret_value(),
         serverSelectionTimeoutMS=mongo_settings.server_selection_timeout_ms,
     )
@@ -50,7 +53,7 @@ def test_binary_repeat_params_yaml_import_is_idempotent() -> None:
                 }
             ]
         }
-        with TestClient(app) as client:
+        with TestClient(app, headers={"X-API-Key": "integration-key"}) as client:
             first_response = client.post(
                 "/api/v1/admin/yaml-imports/batch",
                 json=request_payload,
@@ -71,8 +74,7 @@ def test_binary_repeat_params_yaml_import_is_idempotent() -> None:
         assert second_result["duplicate_count"] == 1
         assert second_result["results"][0]["status"] == "duplicate"
         assert (
-            first_result["results"][0]["inserted_id"]
-            == second_result["results"][0]["inserted_id"]
+            first_result["results"][0]["inserted_id"] == second_result["results"][0]["inserted_id"]
         )
         assert collection.count_documents(identity_filter) == 1
 
@@ -81,4 +83,5 @@ def test_binary_repeat_params_yaml_import_is_idempotent() -> None:
         stored_document.pop("_id")
         assert stored_document == parsed_document.payload
     finally:
+        mongo_client.drop_database(mongo_settings.database)
         mongo_client.close()

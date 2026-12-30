@@ -10,9 +10,12 @@ import random
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from scanner import DocSummary, ScanResult, SimilarGroup
-
-from config import COMPARISON_MODE_PROB, MAX_EXTRA_DOCS, RANDOM_EXPAND_PROB
+from benchmark.generate.generate_isok_data.config import (
+    COMPARISON_MODE_PROB,
+    MAX_EXTRA_DOCS,
+    RANDOM_EXPAND_PROB,
+)
+from benchmark.generate.generate_isok_data.scanner import DocSummary, ScanResult, SimilarGroup
 
 
 @dataclass
@@ -101,9 +104,7 @@ def _random_mode(
     print(f"[选取] 随机模式 - 主文档: {primary.filename}")
 
     if random.random() < RANDOM_EXPAND_PROB:
-        extra_docs = _find_related_docs(
-            primary, scan_result, exclude=[primary.filename]
-        )
+        extra_docs = _find_related_docs(primary, scan_result, exclude=[primary.filename])
         extra_docs = extra_docs[:MAX_EXTRA_DOCS]
         if extra_docs:
             selected.extend(extra_docs)
@@ -139,9 +140,7 @@ def _comparison_mode(
     top_groups = [g for s, g in scored_groups if s == top_score]
     group = random.choice(top_groups)
 
-    candidate_files = [
-        f for f in group.source_files if f in [d.filename for d in all_docs]
-    ]
+    candidate_files = [f for f in group.source_files if f in [d.filename for d in all_docs]]
 
     if len(candidate_files) < 2:
         print(f"[选取] 相似组 '{group.reason}' 源文件不足，退回随机模式")
@@ -175,9 +174,7 @@ def _comparison_mode_for_primary(
     group = random.choice(similar_groups)
     known_names = {doc.filename for doc in all_docs}
     candidates = [
-        name
-        for name in group.source_files
-        if name in known_names and name != primary.filename
+        name for name in group.source_files if name in known_names and name != primary.filename
     ]
     extra_count = min(random.choice([1, 2]), len(candidates))
     selected = [primary.filename, *random.sample(candidates, extra_count)]
@@ -196,18 +193,18 @@ def _find_related_docs(
     exclude: list[str] | None = None,
 ) -> list[str]:
     """按相似组、模块和随机回退顺序查找关联文档。"""
-    exclude = set(exclude or [])
+    excluded = set(exclude or [])
     related = []
 
     for group in scan_result.similar_groups:
         if primary.filename in group.source_files:
             for f in group.source_files:
-                if f not in exclude and f not in related:
+                if f not in excluded and f not in related:
                     related.append(f)
 
     if len(related) < MAX_EXTRA_DOCS:
         for doc in scan_result.doc_summaries:
-            if doc.filename in exclude or doc.filename in related:
+            if doc.filename in excluded or doc.filename in related:
                 continue
             if doc.module and doc.module == primary.module:
                 related.append(doc.filename)
@@ -215,9 +212,7 @@ def _find_related_docs(
                     break
 
     if not related:
-        remaining = [
-            d.filename for d in scan_result.doc_summaries if d.filename not in exclude
-        ]
+        remaining = [d.filename for d in scan_result.doc_summaries if d.filename not in excluded]
         if remaining:
             related = random.sample(remaining, min(MAX_EXTRA_DOCS, len(remaining)))
 

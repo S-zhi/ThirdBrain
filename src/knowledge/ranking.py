@@ -255,12 +255,12 @@ def fuse_hits(hits: list[RetrievalHit], *, top_k: int) -> tuple[RankedKnowledgeI
     #    让读者一眼看到「同分会怎么排」，而不是去猜。
     ranked.sort(
         key=lambda item: (
-            -item.score,            # 主排序：分数降序
-            item.kind.value,        # tie-1：类别升序
-            item.namespace,         # tie-2：namespace
-            item.version,           # tie-3：version
+            -item.score,  # 主排序：分数降序
+            item.kind.value,  # tie-1：类别升序
+            item.namespace,  # tie-2：namespace
+            item.version,  # tie-3：version
             item.title.casefold(),  # tie-4：标题（大小写不敏感）
-            item.id,                # 兜底：id，最终一定能严格排出来
+            item.id,  # 兜底：id，最终一定能严格排出来
         )
     )
 

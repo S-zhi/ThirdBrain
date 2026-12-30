@@ -12,7 +12,6 @@ import zvec
 from src.dao.emb.director import CollectionSession
 from src.dao.emb.embedder import Embedder, build_embedder
 from src.dao.emb.schema import FIELD_DENSE_EMBEDDING, FIELD_SPARSE_EMBEDDING
-from src.knowledge.contracts import KnowledgeRepository
 from src.knowledge.models import ActiveArtifact, ArtifactStatus, Confidence
 from src.knowledge.query_contracts import (
     KnowledgeItem,
@@ -315,12 +314,18 @@ def _lexical_score(query: str, item: KnowledgeItem) -> int:
     return sum(1 for value in values if normalized in value.casefold())
 
 
+class ArtifactCatalog(Protocol):
+    async def list_active_artifacts(
+        self, wiki_id: str, namespace: str, version: str
+    ) -> tuple[ActiveArtifact, ...]: ...
+
+
 class PublishedArtifactKnowledgeReader:
     """融合正式 Catalog 与可重建 Zvec 索引的派生知识 Reader。"""
 
     def __init__(
         self,
-        repository: KnowledgeRepository,
+        repository: ArtifactCatalog,
         vector_retriever: ArtifactVectorRetriever | None = None,
     ) -> None:
         self._repository = repository

@@ -7,13 +7,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import yaml
 from bson import BSON
 from bson.errors import InvalidDocument
 from yaml.constructor import ConstructorError
 from yaml.nodes import MappingNode
 from yaml.resolver import BaseResolver
-
-import yaml
 
 MAX_BSON_DOCUMENT_BYTES = 16 * 1024 * 1024
 SCHEMA_V1_REQUIRED_FIELDS = {
@@ -295,8 +294,12 @@ def _validate_schema_v2(payload: Mapping[str, Any]) -> None:
             {"type", "description", "possible_values", "error_conditions"},
             f"{path}.return_contract",
         )
-        _validate_string_list(contract["possible_values"], f"{path}.return_contract.possible_values")
-        _validate_string_list(contract["error_conditions"], f"{path}.return_contract.error_conditions")
+        _validate_string_list(
+            contract["possible_values"], f"{path}.return_contract.possible_values"
+        )
+        _validate_string_list(
+            contract["error_conditions"], f"{path}.return_contract.error_conditions"
+        )
     unresolved = root["unresolved_sections"]
     if not isinstance(unresolved, list):
         raise YamlDocumentError(
@@ -496,9 +499,7 @@ def _validate_schema_v21(payload: Mapping[str, Any]) -> None:
                 item_path,
             )
             _require_string(support["product"], f"{item_path}.product")
-            if not isinstance(support["supported"], bool) or not isinstance(
-                support["is_ai"], bool
-            ):
+            if not isinstance(support["supported"], bool) or not isinstance(support["is_ai"], bool):
                 raise YamlDocumentError(
                     "SCHEMA_VALIDATION_ERROR",
                     f"{item_path}.supported/is_ai 必须是 bool",

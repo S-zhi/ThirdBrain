@@ -107,7 +107,10 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from src.dao.mongo import (
-    MongoDatabase, MongoBootstrap, LIGUpdateRecordDAO, LIGTextStateDAO,
+    MongoDatabase,
+    MongoBootstrap,
+    LIGUpdateRecordDAO,
+    LIGTextStateDAO,
 )
 
 
@@ -118,7 +121,9 @@ async def lifespan(app: FastAPI):
     await mongo.connect()
     await bootstrap.ensure_schema()
     app.state.mongo, app.state.record_dao, app.state.state_dao = (
-        mongo, LIGUpdateRecordDAO(mongo), LIGTextStateDAO(mongo),
+        mongo,
+        LIGUpdateRecordDAO(mongo),
+        LIGTextStateDAO(mongo),
     )
     try:
         yield

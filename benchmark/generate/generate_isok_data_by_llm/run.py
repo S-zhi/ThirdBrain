@@ -8,27 +8,27 @@ from pathlib import Path
 
 PROJECT_DIR = Path(__file__).resolve().parent
 SOURCE_GENERATOR_DIR = PROJECT_DIR.parent / "generate_isok_data"
-GENERATE_DIR = PROJECT_DIR.parent
-if str(GENERATE_DIR) not in sys.path:
-    sys.path.insert(0, str(GENERATE_DIR))
+REPO_ROOT = PROJECT_DIR.parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
-from generate_isok_data.config import LLM_BASE_URL, LLM_MODEL_NAME, llm_call
+from benchmark.generate.generate_isok_data.config import LLM_BASE_URL, LLM_MODEL_NAME, llm_call
 
-from generate_isok_data_by_llm.direct_flow import DirectAnswerFlow
-from generate_isok_data_by_llm.flow_types import AnswerFlow
-from generate_isok_data_by_llm.pipeline import (
+from benchmark.generate.generate_isok_data_by_llm.direct_flow import DirectAnswerFlow
+from benchmark.generate.generate_isok_data_by_llm.flow_types import AnswerFlow
+from benchmark.generate.generate_isok_data_by_llm.pipeline import (
     CODING_OUTPUT_MAX_CHARS,
     FINAL_OUTPUT_MAX_CHARS,
     SMALL_OUTPUT_MAX_CHARS,
     enrich_jsonl,
 )
-from generate_isok_data_by_llm.rag_flow import (
+from benchmark.generate.generate_isok_data_by_llm.rag_flow import (
     RagIdAnswerFlow,
     RagIdDocumentStore,
     RagIdSettings,
 )
-from generate_isok_data_by_llm.retrieval_answer import RetrievalAnswerGenerator
-from generate_isok_data_by_llm.web_flow import (
+from benchmark.generate.generate_isok_data_by_llm.retrieval_answer import RetrievalAnswerGenerator
+from benchmark.generate.generate_isok_data_by_llm.web_flow import (
     TavilySearchClient,
     WebAnswerFlow,
     WebSettings,

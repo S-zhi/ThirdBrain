@@ -92,9 +92,5 @@ async def test_create_maps_duplicate_key_error() -> None:
 
 def test_query_record_indexes_have_no_ttl() -> None:
     """查询历史索引不得配置 TTL，确保风险回归记录长期保留。"""
-    assert any(
-        index["name"] == "uq_agent_query_record_id" for index in QUERY_RECORD_INDEXES
-    )
-    assert all(
-        "expireAfterSeconds" not in index["options"] for index in QUERY_RECORD_INDEXES
-    )
+    assert any(index["name"] == "uq_agent_query_record_id" for index in QUERY_RECORD_INDEXES)
+    assert all("expireAfterSeconds" not in index["options"] for index in QUERY_RECORD_INDEXES)

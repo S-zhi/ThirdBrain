@@ -12,6 +12,8 @@ HTTP `422`，检索失败时单次接口返回 HTTP `503`。
 
 ## 启动服务
 
+v1 所有 `/api/v1/*` 端点要求 `KNOWLEDGE_API_KEY`，支持 Bearer 和 `X-API-Key`。服务端未配置时返回 503，凭证错误时返回 401。配置与本地演示见[快速开始](../../README.md)。
+
 在项目根目录执行：
 
 ```bash
@@ -60,6 +62,7 @@ uv run uvicorn src.main:app --reload
 
 ```bash
 curl -i -X POST 'http://127.0.0.1:8000/api/v1/agent/query/once' \
+  -H "X-API-Key: $KNOWLEDGE_API_KEY" \
   -H 'Content-Type: application/json' \
   -d '{
     "query": "DataStoreBarrier",
@@ -136,6 +139,7 @@ curl -i -X POST 'http://127.0.0.1:8000/api/v1/agent/query/once' \
 
 ```bash
 curl -i -X POST 'http://127.0.0.1:8000/api/v1/agent/query/batch' \
+  -H "X-API-Key: $KNOWLEDGE_API_KEY" \
   -H 'Content-Type: application/json' \
   -d '{
     "items": [

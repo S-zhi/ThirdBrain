@@ -1,5 +1,4 @@
 """TFIDFSparseEncoder 纯逻辑测试（不依赖 Zvec / 外部模型）。"""
-import pytest
 
 from src.dao.emb.embedder import TFIDFSparseEncoder
 
@@ -39,7 +38,6 @@ class TestTokenization:
 class TestTokenToId:
     def test_stable_hash(self):
         # 同一 token 跨次调用得到同一 id
-        enc = TFIDFSparseEncoder()
         id1 = TFIDFSparseEncoder._token_to_id("hello")
         id2 = TFIDFSparseEncoder._token_to_id("hello")
         assert id1 == id2
@@ -71,7 +69,7 @@ class TestEncode:
         enc = TFIDFSparseEncoder()
         # 模拟"语料"
         enc.update("apple banana apple")  # apple 出现 2 次，banana 1 次
-        enc.update("apple cherry")       # apple 3 次，cherry 1 次
+        enc.update("apple cherry")  # apple 3 次，cherry 1 次
         # 编码 "apple"：tf=1, idf=log(1+2/2)=log(2)≈0.693
         result = enc.encode("apple")
         assert len(result) == 1

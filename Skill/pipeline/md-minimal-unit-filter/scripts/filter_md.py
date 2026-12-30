@@ -35,20 +35,32 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Sequence
-
 
 # ---------------------------------------------------------------------------
 # 1. 路径/扩展名黑名单
 # ---------------------------------------------------------------------------
 
-JUNK_DIRS: frozenset[str] = frozenset({
-    ".git", ".venv", "venv", "env", "node_modules", "__pycache__",
-    ".idea", ".ruff_cache", ".pytest_cache", ".mypy_cache",
-    "dist", "build", ".next", ".cache",
-})
+JUNK_DIRS: frozenset[str] = frozenset(
+    {
+        ".git",
+        ".venv",
+        "venv",
+        "env",
+        "node_modules",
+        "__pycache__",
+        ".idea",
+        ".ruff_cache",
+        ".pytest_cache",
+        ".mypy_cache",
+        "dist",
+        "build",
+        ".next",
+        ".cache",
+    }
+)
 
 ALLOWED_EXTS: frozenset[str] = frozenset({".md", ".markdown"})
 
@@ -80,10 +92,20 @@ def walk_candidates(src: Path) -> list[Path]:
 # ---------------------------------------------------------------------------
 
 # 文件名 basename（无 .md）完整等于以下任一 → 视为 TOC / 概览
-FILENAME_EXACT_EXCLUDE: frozenset[str] = frozenset({
-    "index", "readme", "summary", "overview", "toc",
-    "allapi", "all_api", "all-api", "all apis", "all_apis",
-})
+FILENAME_EXACT_EXCLUDE: frozenset[str] = frozenset(
+    {
+        "index",
+        "readme",
+        "summary",
+        "overview",
+        "toc",
+        "allapi",
+        "all_api",
+        "all-api",
+        "all apis",
+        "all_apis",
+    }
+)
 
 # 文件名 basename（无 .md）以这些后缀结尾 → 视为 TOC / 概览
 # 必须带 $ 锚定，避免误伤 DataTypeList、ListTensorDesc、GetIndex 等真 API
@@ -105,16 +127,36 @@ FILENAME_SUFFIX_PATTERNS: tuple[re.Pattern[str], ...] = (
 )
 
 # H1（首个 # 标题）文本精确等于以下任一 → 视为概念页 / 预留接口页
-H1_EXACT_EXCLUDE: frozenset[str] = frozenset({
-    # 中文
-    "简介", "概览", "概述", "总览", "前言",
-    "目录", "索引", "汇总", "导航",
-    "预留接口", "废弃接口",
-    # 英文
-    "Introduction", "Overview", "Preface", "Foreword", "About",
-    "Reserved", "Reserved Interfaces", "Deprecated",
-    "Index", "Readme", "Summary", "TOC", "Contents",
-})
+H1_EXACT_EXCLUDE: frozenset[str] = frozenset(
+    {
+        # 中文
+        "简介",
+        "概览",
+        "概述",
+        "总览",
+        "前言",
+        "目录",
+        "索引",
+        "汇总",
+        "导航",
+        "预留接口",
+        "废弃接口",
+        # 英文
+        "Introduction",
+        "Overview",
+        "Preface",
+        "Foreword",
+        "About",
+        "Reserved",
+        "Reserved Interfaces",
+        "Deprecated",
+        "Index",
+        "Readme",
+        "Summary",
+        "TOC",
+        "Contents",
+    }
+)
 
 # 正文中的"列出型"话术 → 进一步兜底
 BODY_LISTING_HINTS: tuple[re.Pattern[str], ...] = (
@@ -128,13 +170,28 @@ BODY_LISTING_HINTS: tuple[re.Pattern[str], ...] = (
 # 判定"最小单元"的 positive signal：H4 标题里出现以下任一关键词
 API_SPEC_MARKERS: tuple[str, ...] = (
     # 核心规格段
-    "功能说明", "函数原型", "参数说明", "原型定义", "函数说明",
-    "返回值说明", "约束说明", "调用示例", "注意事项",
+    "功能说明",
+    "函数原型",
+    "参数说明",
+    "原型定义",
+    "函数说明",
+    "返回值说明",
+    "约束说明",
+    "调用示例",
+    "注意事项",
     # 数据/类型段
-    "需要包含的头文件", "Public成员函数", "模板参数", "参数类型",
-    "成员函数", "字段说明", "属性说明",
+    "需要包含的头文件",
+    "Public成员函数",
+    "模板参数",
+    "参数类型",
+    "成员函数",
+    "字段说明",
+    "属性说明",
     # 英文变体（兼容英文文档）
-    "Function Prototype", "Parameters", "Returns", "Description",
+    "Function Prototype",
+    "Parameters",
+    "Returns",
+    "Description",
 )
 
 # 提取 H1 / H4 标题的正则
@@ -148,6 +205,7 @@ LINK_LINE_RE: re.Pattern[str] = re.compile(r"\[[^\]]+\]\([^)]+\)|^\s*\[[^\]]+\]:
 # ---------------------------------------------------------------------------
 # 核心判断
 # ---------------------------------------------------------------------------
+
 
 @dataclass(frozen=True)
 class Decision:
@@ -219,15 +277,9 @@ def classify(
 
     # 5. H4 + API spec 检查（正向信号）
     h4_sections: list[str] = H4_RE.findall(text)
-    has_api_spec = any(
-        any(marker in h4 for marker in API_SPEC_MARKERS)
-        for h4 in h4_sections
-    )
+    has_api_spec = any(any(marker in h4 for marker in API_SPEC_MARKERS) for h4 in h4_sections)
     if has_api_spec:
-        return Decision(
-            p, True,
-            f"passed: {len(h4_sections)} H4 sections, has API spec markers"
-        )
+        return Decision(p, True, f"passed: {len(h4_sections)} H4 sections, has API spec markers")
 
     # 6. 没有 H4 → 用 link density 兜底（区分"真 degraded API" vs "纯 nav"）
     density, n_lines = _link_density(text)
@@ -236,20 +288,19 @@ def classify(
 
     if density > LINK_DENSITY_THRESHOLD:
         return Decision(
-            p, False,
-            f"breadcrumb: {density*100:.0f}% link density > {LINK_DENSITY_THRESHOLD*100:.0f}%, no H4 API spec"
+            p,
+            False,
+            f"breadcrumb: {density * 100:.0f}% link density > {LINK_DENSITY_THRESHOLD * 100:.0f}%, no H4 API spec",
         )
 
     # 通过所有检查
-    return Decision(
-        p, True,
-        f"passed (no H4, {density*100:.0f}% link density, {n_lines} lines)"
-    )
+    return Decision(p, True, f"passed (no H4, {density * 100:.0f}% link density, {n_lines} lines)")
 
 
 # ---------------------------------------------------------------------------
 # 入口
 # ---------------------------------------------------------------------------
+
 
 def _build_argparser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
@@ -258,23 +309,35 @@ def _build_argparser() -> argparse.ArgumentParser:
     )
     p.add_argument("--src", required=True, type=Path, help="要扫描的根目录（递归）。")
     p.add_argument(
-        "--out", "-o", required=True, type=Path,
+        "--out",
+        "-o",
+        required=True,
+        type=Path,
         help="输出 text 文件路径，每行一个绝对路径。",
     )
     p.add_argument(
-        "--exclude-pattern", action="append", default=[], metavar="REGEX",
+        "--exclude-pattern",
+        action="append",
+        default=[],
+        metavar="REGEX",
         help="额外的文件名剔除正则（可重复，命中即剔除）。",
     )
     p.add_argument(
-        "--exclude-h1", action="append", default=[], metavar="TEXT",
+        "--exclude-h1",
+        action="append",
+        default=[],
+        metavar="TEXT",
         help="额外的 H1 精确剔除文本（可重复）。",
     )
     p.add_argument(
-        "--dry-run", action="store_true",
+        "--dry-run",
+        action="store_true",
         help="只盘点不写文件，先看汇总再决定。",
     )
     p.add_argument(
-        "--verbose", "-v", action="store_true",
+        "--verbose",
+        "-v",
+        action="store_true",
         help="打印每个被剔除的文件 + 原因。",
     )
     return p
@@ -336,7 +399,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # 汇总
     total = len(decisions)
-    print(f"\n[md-minimal-unit-filter] 扫描完成")
+    print("\n[md-minimal-unit-filter] 扫描完成")
     print(f"  src:                 {src}")
     print(f"  out:                 {out if not args.dry_run else '(dry-run, 未写入)'}")
     print(f"  total .md files:     {total}")

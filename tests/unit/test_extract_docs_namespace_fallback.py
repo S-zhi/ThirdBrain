@@ -1,5 +1,6 @@
 """extract_docs 路径感知的 namespace 退讨规则测试。"""
 
+from argparse import Namespace
 from pathlib import Path
 
 from src.script.extract_docs import (
@@ -9,9 +10,8 @@ from src.script.extract_docs import (
 )
 
 
-def _args(**overrides: object) -> object:
+def _args(**overrides: object) -> Namespace:
     """构造一个只含 HINT_FIELDS 字段的 Namespace 替身。"""
-    from types import SimpleNamespace
 
     values: dict[str, object] = {
         "chunk_id": None,
@@ -23,7 +23,7 @@ def _args(**overrides: object) -> object:
         "module": None,
     }
     values.update(overrides)
-    return SimpleNamespace(**values)
+    return Namespace(**values)
 
 
 def test_default_namespace_segment_known_paths() -> None:
