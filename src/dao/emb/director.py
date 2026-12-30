@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import gc
+import itertools
 import logging
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -98,12 +99,15 @@ class DirectorDoc:
 # ---------------------------------------------------------------------------
 # CollectionSession：collection 句柄的 context manager
 # ---------------------------------------------------------------------------
+_session_exits = itertools.count(1)
+
+
 class CollectionSession:
     """``zvec.Collection`` 句柄的 context manager 封装。
 
     解决两个痛点：
     1. **open 自动化**：with 块进入时调 :func:`open_or_create_collection`，
-       退出时显式释放引用 + ``gc.collect()``。zvec 0.6 C++ binding
+       退出时显式释放引用并定期回收循环引用。zvec 0.6 C++ binding
        不提供 ``close()``，靠引用释放 + GC 才能让下个句柄拿到 LOCK 文件。
     2. **read_only 一致性**：所有 CRUD 操作都希望走统一的 read_only
        标志；把 read_only 也下沉到 Session。
@@ -161,7 +165,8 @@ class CollectionSession:
     ) -> None:
         # 显式释放；zvec 0.6 没 close，靠引用释放 + GC
         self._coll = None
-        gc.collect()
+        if next(_session_exits) % 100 == 0:
+            gc.collect()
 
 
 # ---------------------------------------------------------------------------
@@ -207,7 +212,7 @@ def insert_many(
     """批量写入指定 collection。
 
     行为：
-    - 串行 embed + insert（Zvec 写是单进程独占，串行更安全）。
+    - 先完成所有向量计算，再打开集合串行写入。
     - 单条失败不影响其他 doc；embed 失败和 zvec 失败都被捕获。
     - 假设所有 ddocs 共享同一 embedder（典型情况），但代码层不强制 —
       每个 ddoc 仍用自己的 embedder（允许一条 batch 跨 embedder）。
@@ -224,23 +229,25 @@ def insert_many(
         - ``fail``: 失败数。
         - ``errors``: 失败列表，每条 ``(doc_id, error_message)``。
     """
-    ok, fail, errors = 0, 0, []
-    ddocs_list = list(ddocs)
+    prepared: list[tuple[int, str, zvec.Doc]] = []
+    errors: dict[int, tuple[str, str]] = {}
+    for position, ddoc in enumerate(ddocs):
+        try:
+            prepared.append((position, ddoc.doc_id, ddoc.to_zvec()))
+        except Exception as error:  # noqa: BLE001 - 隔离单条投影失败
+            errors[position] = (ddoc.doc_id, str(error))
 
-    with CollectionSession(collection, schema=schema) as coll:
-        for ddoc in ddocs_list:
-            try:
-                full = ddoc.to_zvec()
-                _upsert_checked(coll, full)
-                ok += 1
-            except (EmbedderError, SearchError) as e:
-                fail += 1
-                errors.append((ddoc.doc_id, str(e)))
-            except Exception as e:  # noqa: BLE001
-                fail += 1
-                errors.append((ddoc.doc_id, f"unexpected: {e}"))
+    ok = 0
+    if prepared:
+        with CollectionSession(collection, schema=schema) as coll:
+            for position, doc_id, full in prepared:
+                try:
+                    _upsert_checked(coll, full)
+                    ok += 1
+                except Exception as error:  # noqa: BLE001 - 隔离单条写入失败
+                    errors[position] = (doc_id, str(error))
 
-    return {"ok": ok, "fail": fail, "errors": errors}
+    return {"ok": ok, "fail": len(errors), "errors": [errors[i] for i in sorted(errors)]}
 
 
 def delete(collection: str, doc_id: str) -> None:

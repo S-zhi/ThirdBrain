@@ -16,6 +16,7 @@ from bson import BSON
 from pymongo import ASCENDING, DESCENDING, ReturnDocument
 from pymongo.errors import DuplicateKeyError, PyMongoError
 
+from src.dao.mongo._index_helper import create_index_if_missing, index_definitions
 from src.dao.mongo._tracing import log_op, remap_pymongo_error
 from src.dao.mongo.database import MongoDatabase
 from src.dao.mongo.exceptions import DAOConcurrentUpdateError
@@ -118,12 +119,10 @@ class MongoKnowledgeRepository:
                 ],
             ),
         )
-        try:
-            for collection, indexes in definitions:
-                for keys, name in indexes:
-                    await collection.create_index(keys, name=name)
-        except PyMongoError as error:
-            raise remap_pymongo_error(error) from error
+        for collection, indexes in definitions:
+            existing = await index_definitions(collection)
+            for keys, name in indexes:
+                await create_index_if_missing(collection, keys, name=name, existing=existing)
 
     async def get_source_state(
         self,

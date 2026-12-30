@@ -9,18 +9,28 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import shutil
 from collections.abc import Callable
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Lock
 
 import zvec
 
 from config import get_config
+from src.core.atomic import publish_directory
 from src.dao.emb.director import CollectionSession
 from src.dao.emb.embedder import Embedder, build_embedder
+from src.dao.emb.indexer import _upsert_checked, collection_path, fetch_batch
 from src.dao.emb.schema import FIELD_DENSE_EMBEDDING, FIELD_SPARSE_EMBEDDING
 from src.knowledge.models import ArtifactRevision
-from src.knowledge.reindex import RebuildResult
+from src.knowledge.reindex import RebuildResult, ReindexScope
 
 logger = logging.getLogger(__name__)
+
+# 单进程 Zvec 只允许一个写者。构建副本期间读者继续使用在线目录。
+_writer_lock = Lock()
+publication_lock = Lock()
 
 FIELD_ARTIFACT_ID = "artifact_id"
 FIELD_ARTIFACT_REVISION_ID = "artifact_revision_id"
@@ -82,16 +92,21 @@ def get_knowledge_collection_schema(
         if config.embedder.type == "bailian"
         else config.embedder.local.dimension
     )
-    indexed_string = lambda field: zvec.FieldSchema(
-        name=field,
-        data_type=zvec.DataType.STRING,
-        index_param=zvec.InvertIndexParam(),
-    )
-    indexed_array = lambda field: zvec.FieldSchema(
-        name=field,
-        data_type=zvec.DataType.ARRAY_STRING,
-        index_param=zvec.InvertIndexParam(enable_range_optimization=False),
-    )
+
+    def indexed_string(field: str) -> zvec.FieldSchema:
+        return zvec.FieldSchema(
+            name=field,
+            data_type=zvec.DataType.STRING,
+            index_param=zvec.InvertIndexParam(),
+        )
+
+    def indexed_array(field: str) -> zvec.FieldSchema:
+        return zvec.FieldSchema(
+            name=field,
+            data_type=zvec.DataType.ARRAY_STRING,
+            index_param=zvec.InvertIndexParam(enable_range_optimization=False),
+        )
+
     return zvec.CollectionSchema(
         name=name,
         fields=[
@@ -151,6 +166,11 @@ def artifact_index_text(artifact: ArtifactRevision) -> str:
     )
 
 
+def _storage_id(artifact_id: str) -> str:
+    """Zvec 主键最长 64 字符，仅剥离标准 ID 的固定前缀，保留完整摘要。"""
+    return artifact_id.removeprefix("art_") if len(artifact_id) == 68 else artifact_id
+
+
 def artifact_to_zvec_doc(artifact: ArtifactRevision, embedder: Embedder) -> zvec.Doc:
     """将不可变 Artifact Revision 投影为可重建的 Zvec 文档。"""
 
@@ -170,7 +190,7 @@ def artifact_to_zvec_doc(artifact: ArtifactRevision, embedder: Embedder) -> zvec
         "schema_version": artifact.schema_version,
     }
     return zvec.Doc(
-        id=artifact.artifact_id,
+        id=_storage_id(artifact.artifact_id),
         fields={
             FIELD_ARTIFACT_ID: artifact.artifact_id,
             FIELD_ARTIFACT_REVISION_ID: artifact.artifact_revision_id,
@@ -225,10 +245,7 @@ class ZvecKnowledgeIndexWriter:
     ) -> RebuildResult:
         """按正式 Catalog 快照重建指定 Scope 的派生索引。
 
-        Zvec 0.6 提供 ``delete_by_filter``，所以可以先清理当前 Scope，再
-        重新写入 active Revision。删除只发生在 Knowledge 自己的 collection，
-        不会触碰底层 API RAG collection；如果 embedding 或写入失败，Mongo
-        正式知识仍然保持不变，调用方会得到失败结果并可再次重建。
+        在同盘副本上替换指定范围，全部写入并刷盘后再原子发布。
         """
 
         return await asyncio.to_thread(
@@ -247,45 +264,42 @@ class ZvecKnowledgeIndexWriter:
         namespace: str | None,
         version: str | None,
     ) -> RebuildResult:
-        """同步执行 Scope 清理和完整 Artifact 投影。"""
-
+        """全量重建使用新集合，局部重建复制现有集合以保留其他范围。"""
+        scope = ReindexScope(wiki_id=wiki_id, namespace=namespace, version=version)
+        if not scope.is_full and any(
+            (a.wiki_id, a.draft.namespace, a.draft.version) != (wiki_id, namespace, version)
+            for a in artifacts
+        ):
+            raise ValueError("待重建的 Artifact 超出指定范围")
+        live = Path(collection_path(self._collection_name))
+        live.parent.mkdir(parents=True, exist_ok=True)
         schema = get_knowledge_collection_schema(self._collection_name)
-        indexed_count = 0
-        failed: list[str] = []
-        embedder: Embedder | None = None
-        try:
-            with CollectionSession(self._collection_name, schema=schema) as collection:
-                collection.delete_by_filter(
-                    _knowledge_scope_filter(
-                        wiki_id=wiki_id,
-                        namespace=namespace,
-                        version=version,
-                    )
-                )
-                if not artifacts:
-                    return RebuildResult(indexed_count=0)
-                embedder = self._embedder_factory()
-                texts = [artifact_index_text(artifact) for artifact in artifacts]
-                embedder.fit_sparse(texts)
-                for artifact in artifacts:
-                    try:
-                        collection.upsert(artifact_to_zvec_doc(artifact, embedder))
-                        indexed_count += 1
-                    except Exception as e:  # noqa: BLE001 - individual artifact indexing is isolated
-                        failed.append(artifact.artifact_id)
-                        logger.warning(
-                            "rebuild.upsert_failed artifact_id=%s error=%s",
-                            artifact.artifact_id,
-                            e,
+        with _writer_lock, TemporaryDirectory(dir=live.parent, prefix=".rebuild-") as temp:
+            staged = Path(temp) / "index"
+            copy_existing = not scope.is_full and live.exists()
+            if copy_existing:
+                shutil.copytree(live, staged)
+            with CollectionSession(str(staged), schema=schema) as collection:
+                if copy_existing:
+                    collection.delete_by_filter(
+                        _knowledge_scope_filter(
+                            wiki_id=wiki_id, namespace=namespace, version=version
                         )
+                    )
+                if artifacts:
+                    embedder = self._embedder_factory()
+                    try:
+                        embedder.fit_sparse([artifact_index_text(a) for a in artifacts])
+                        for artifact in artifacts:
+                            _upsert_checked(collection, artifact_to_zvec_doc(artifact, embedder))
+                    finally:
+                        embedder.close()
                 collection.flush()
-        finally:
-            if embedder is not None:
-                embedder.close()
-        return RebuildResult(
-            indexed_count=indexed_count,
-            failed_artifact_ids=tuple(failed),
-        )
+            # 释放原生句柄后才允许目录交换。
+            del collection
+            with publication_lock:
+                publish_directory(staged, live)
+        return RebuildResult(indexed_count=len(artifacts))
 
     async def check_consistency(
         self,
@@ -310,7 +324,14 @@ class ZvecKnowledgeIndexWriter:
 
         expected_ids = tuple(dict.fromkeys(artifact.artifact_id for artifact in artifacts))
         try:
-            with CollectionSession(self._collection_name, read_only=True) as collection:
+            with (
+                publication_lock,
+                CollectionSession(
+                    self._collection_name,
+                    read_only=True,
+                    schema=get_knowledge_collection_schema(self._collection_name),
+                ) as collection,
+            ):
                 if not expected_ids:
                     return {
                         "expected_count": 0,
@@ -318,7 +339,9 @@ class ZvecKnowledgeIndexWriter:
                         "missing_artifact_ids": (),
                         "orphan_count": None,
                     }
-                present = collection.fetch(ids=list(expected_ids), include_vector=False)
+                present = fetch_batch(
+                    collection, map(_storage_id, expected_ids), include_vector=False
+                )
         except Exception as error:  # noqa: BLE001 - consistency is best effort
             return {
                 "expected_count": len(expected_ids),
@@ -327,7 +350,7 @@ class ZvecKnowledgeIndexWriter:
                 "orphan_count": None,
                 "error": f"check_unavailable: {type(error).__name__}: {error}",
             }
-        present_ids = set(present or {})
+        present_ids = {key for key in expected_ids if _storage_id(key) in present or key in present}
         return {
             "expected_count": len(expected_ids),
             "present_count": len(present_ids),
@@ -345,10 +368,13 @@ class ZvecKnowledgeIndexWriter:
             texts = [artifact_index_text(artifact) for artifact in artifacts]
             embedder.fit_sparse(texts)
             schema = get_knowledge_collection_schema(self._collection_name)
-            with CollectionSession(self._collection_name, schema=schema) as collection:
+            with (
+                _writer_lock,
+                CollectionSession(self._collection_name, schema=schema) as collection,
+            ):
                 for artifact in artifacts:
                     try:
-                        collection.upsert(artifact_to_zvec_doc(artifact, embedder))
+                        _upsert_checked(collection, artifact_to_zvec_doc(artifact, embedder))
                         indexed_count += 1
                     except Exception as e:  # noqa: BLE001 - individual artifact indexing is isolated
                         errors.append((artifact.artifact_id, str(e)))
@@ -357,6 +383,7 @@ class ZvecKnowledgeIndexWriter:
                             artifact.artifact_id,
                             e,
                         )
+                del collection
         finally:
             embedder.close()
         return {"ok": indexed_count, "errors": errors}

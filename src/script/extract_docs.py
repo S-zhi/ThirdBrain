@@ -13,6 +13,7 @@ from collections.abc import Mapping
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Lock
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -22,6 +23,7 @@ from urllib.request import Request, urlopen
 import yaml
 
 from config import get_config
+from src.core.atomic import publish_directory
 from src.script.markdown_yaml_v21 import (
     PipelineResult,
     run_pipeline,
@@ -2328,7 +2330,7 @@ def write_v21_debug_artifacts(
     """把 Schema 2.1 Pipeline 的各阶段产物写入独立调试目录。"""
     suffix = hashlib.sha256(str(source_path).encode("utf-8")).hexdigest()[:8]
     target = root.expanduser().resolve() / f"{source_path.stem}-{suffix}"
-    target.mkdir(parents=True, exist_ok=True)
+    target.parent.mkdir(parents=True, exist_ok=True)
     artifacts = {
         "01_source.md": result.document["source"]["source_markdown"],
         "02_preprocessed.md": result.document["source"]["preprocess_markdown"],
@@ -2351,8 +2353,11 @@ def write_v21_debug_artifacts(
         "07_ai_response.txt": result.ai_response or "",
         "08_result.yaml": yaml_text,
     }
-    for filename, content in artifacts.items():
-        (target / filename).write_text(content, encoding="utf-8")
+    with TemporaryDirectory(dir=target.parent, prefix=".artifacts-") as temp:
+        staged = Path(temp)
+        for filename, content in artifacts.items():
+            (staged / filename).write_text(content, encoding="utf-8")
+        publish_directory(staged, target)
     return target
 
 

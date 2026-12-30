@@ -39,13 +39,10 @@ DEFAULT_LIMIT = 50
 
 
 def _bson_to_record(doc: dict[str, Any]) -> LIGUpdateRecord:
-    """MongoDB 文档 → :class:`LIGUpdateRecord` 领域模型。
-
-    pymongo 会保留 ``_id`` 但 :class:`LIGUpdateRecord` 模型没声明；
-    pydantic 配置 ``extra="ignore"`` 会自动丢弃，不会报错。
-    """
-    # pymongo 会保留 _id，但模型里没声明；不抛错，丢弃即可。
-    return LIGUpdateRecord.model_validate(doc)
+    """保留 Mongo 主键，但不将其作为业务字段写回。"""
+    record = LIGUpdateRecord.model_validate(doc)
+    record._mongo_id = doc.get("_id")
+    return record
 
 
 def _record_to_bson(record: LIGUpdateRecord) -> dict[str, Any]:
@@ -167,15 +164,14 @@ class LIGUpdateRecordDAO:
           静默 fallback 到 ``now``，避免掩盖 caller bug。
         - 自动写入 ``updated_at = now()``。
         - 重复 ``record_id`` 或 ``idempotency_key`` 抛 :class:`DAOAlreadyExistsError`。
-        - 插完会 ``get(record_id)`` 一次拿回 ``_id``（多一次 round-trip，但
-          保证 caller 拿到的对象是带 ``_id`` 的"刚从 DB 读出来"的真实状态）。
+        - 从插入结果取得主键，无需回读。
 
         Args:
             record: 完整的 :class:`LIGUpdateRecord`。
             session: 可选 pymongo session（用于事务；目前默认不启用事务）。
 
         Returns:
-            从 DB 重新读出的 :class:`LIGUpdateRecord`（含 ``_id``）。
+            已写入的 :class:`LIGUpdateRecord`（含 ``mongo_id``）。
 
         Raises:
             DAOAlreadyExistsError: 唯一键冲突。
@@ -188,7 +184,7 @@ class LIGUpdateRecordDAO:
         doc["updated_at"] = datetime.now(UTC)
         started = time.perf_counter()
         try:
-            await coll.insert_one(doc, session=session)
+            result = await coll.insert_one(doc, session=session)
         except PyMongoError as exc:
             log_op(
                 operation="insert_one",
@@ -204,11 +200,8 @@ class LIGUpdateRecordDAO:
             started=started,
             result_count=1,
         )
-        # 重新读回，拿到 _id。
-        fetched = await self.get(record.record_id, session=session)
-        if fetched is None:
-            raise DAONotFoundError("record vanished after insert")
-        return fetched
+        doc["_id"] = result.inserted_id
+        return _bson_to_record(doc)
 
     # ---- Read ----------------------------------------------------------
 

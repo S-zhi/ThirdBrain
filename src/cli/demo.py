@@ -19,7 +19,7 @@ from fastapi import Depends, FastAPI
 from fastapi.staticfiles import StaticFiles
 
 from config import get_config, reset_config
-from src.dao.emb.embedder import Embedder, Mode
+from src.dao.emb.embedder import Embedder, Mode, SharedEmbedder
 from src.dao.mongo import QueryRecord
 from src.gateway import gateway_router, retrieval_router
 from src.gateway.auth import require_service_auth
@@ -93,6 +93,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         cfg = get_config(config_path)
         if Path(cfg.zvec.collection_path) != Path(temp):
             raise RuntimeError("配置已被加载，拒绝写入非演示目录")
+        query_embedder = SharedEmbedder(DemoEmbedder)
         try:
             app.state.rag_construction_service = RagConstructionService(
                 OfflineExtractor(),
@@ -100,13 +101,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 embedder_factory=DemoEmbedder,
             )
             app.state.agent_query_service = AgentQueryService(
-                ZvecAgentQueryRetriever("demo", DemoEmbedder),
+                ZvecAgentQueryRetriever("demo", query_embedder),
                 MemoryRecords(),
                 collection_name="demo",
             )
             app.state.retrieval_pipeline_service = RetrievalPipelineService(
                 KnowledgeQueryService(EmptyKnowledgeReader()),
-                RagSourceReader("demo", embedder_factory=DemoEmbedder),
+                RagSourceReader("demo", embedder_factory=query_embedder),
             )
             seed = await app.state.rag_construction_service.index_yaml(
                 profile_id="api-document-zvec/v2.1",
@@ -119,6 +120,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 raise RuntimeError(f"演示索引创建失败 {seed.errors}")
             yield
         finally:
+            query_embedder.close()
             reset_config()
 
 

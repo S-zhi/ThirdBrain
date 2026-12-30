@@ -1,15 +1,12 @@
-"""MongoDB index utilities to ensure identical configurations and drift detection."""
+"""MongoDB 索引创建、并发校验与漂移检测。"""
 
 from __future__ import annotations
 
-import logging
 from typing import Any
 
 from pymongo.errors import PyMongoError
 
 from src.dao.mongo._tracing import remap_pymongo_error
-
-logger = logging.getLogger(__name__)
 
 
 def _index_keys_match(a: Any, b: Any) -> bool:
@@ -24,29 +21,30 @@ def _index_keys_match(a: Any, b: Any) -> bool:
     return a_pairs == b_pairs
 
 
+async def index_definitions(collection: Any) -> dict[str, Any]:
+    """每个集合只取一次索引快照，新库还没有集合时视为空。"""
+    try:
+        cursor = await collection.list_indexes()
+        return {idx["name"]: idx async for idx in cursor}
+    except PyMongoError as error:
+        if getattr(error, "code", None) == 26:
+            return {}
+        raise remap_pymongo_error(error) from error
+
+
 async def create_index_if_missing(
     collection: Any,
     keys: list[tuple[str, int]],
     *,
     name: str,
     partial_filter: dict[str, Any] | None = None,
+    existing: dict[str, Any] | None = None,
 ) -> None:
-    """Idempotently create an index; skip if already exists; raise on drift.
+    """校验已有定义，只有并发创建的索引完全匹配时才视为成功。"""
 
-    Args:
-        collection: The Motor/PyMongo collection.
-        keys: List of (field, direction) pairs.
-        name: Name of the index.
-        partial_filter: Optional partialFilterExpression.
-
-    Raises:
-        RuntimeError: If key or partialFilterExpression drift is detected.
-        DAOError: Re-mapped MongoDB errors.
-    """
-    existing_iter = await collection.list_indexes()
-    existing = {idx["name"]: idx async for idx in existing_iter}
-
-    if name in existing:
+    def matches(existing: dict[str, Any]) -> bool:
+        if name not in existing:
+            return False
         existing_idx = existing[name]
         existing_key = existing_idx.get("key")
         if not _index_keys_match(existing_key, keys):
@@ -63,20 +61,22 @@ async def create_index_if_missing(
                 f"existing={existing_filter}, expected={partial_filter}; "
                 f"manual migration required"
             )
-        return
+        if existing_idx.get("unique") or existing_idx.get("sparse"):
+            raise RuntimeError(f"index {collection.name}.{name} unique/sparse drift")
+        return True
 
+    if matches(existing if existing is not None else await index_definitions(collection)):
+        return
     try:
         options: dict[str, Any] = {"name": name}
         if partial_filter is not None:
             options["partialFilterExpression"] = partial_filter
         await collection.create_index(keys, **options)
     except PyMongoError as exc:
-        msg = str(exc)
-        if (
-            "already exists" in msg
-            or "IndexOptionsConflict" in msg
-            or "IndexKeySpecsConflict" in msg
-        ):
-            # Race condition: another process created the index concurrently.
+        conflict = getattr(exc, "code", None) in (68, 85, 86) or any(
+            marker in str(exc)
+            for marker in ("already exists", "IndexOptionsConflict", "IndexKeySpecsConflict")
+        )
+        if conflict and matches(await index_definitions(collection)):
             return
         raise remap_pymongo_error(exc) from exc

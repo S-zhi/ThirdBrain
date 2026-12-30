@@ -482,7 +482,8 @@ def test_zvec_projection_preserves_official_scope_and_provenance() -> None:
 
     doc = artifact_to_zvec_doc(artifact, FakeEmbedder())  # type: ignore[arg-type]
 
-    assert doc.id == artifact.artifact_id
+    assert doc.id == artifact.artifact_id.removeprefix("art_")
+    assert doc.fields["artifact_id"] == artifact.artifact_id
     assert doc.fields["namespace"] == "AscendC.910Beta3"
     assert doc.fields["version"] == "910Beta3"
     assert '"source_revision_id": "sr_test"' in doc.fields["provenance_json"]

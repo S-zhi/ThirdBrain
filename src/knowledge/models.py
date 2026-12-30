@@ -108,6 +108,17 @@ def sha256_text(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
+def _identity_component(value: str) -> str:
+    """保留已有 ID 算法，禁止字段内嵌分隔符。"""
+    if "\x1f" in value:
+        raise ValueError("身份字段不能包含 U+001F")
+    return value
+
+
+def _identity_digest(*parts: str) -> str:
+    return sha256_text("\x1f".join(map(_identity_component, parts)))
+
+
 def stable_source_id(
     wiki_id: str,
     rag_collection_id: str,
@@ -124,9 +135,7 @@ def stable_source_id(
     产生歧义，不能替代对原字段的精确比较。为了兼容已有 revision，哈希格式保持不变。
     """
 
-    return "src_" + sha256_text(
-        f"{wiki_id}\x1f{rag_collection_id}\x1f{namespace}\x1f{version}\x1f{document_id}"
-    )
+    return "src_" + _identity_digest(wiki_id, rag_collection_id, namespace, version, document_id)
 
 
 def stable_artifact_id(
@@ -138,8 +147,9 @@ def stable_artifact_id(
 ) -> str:
     """为规范身份完全相同的 Artifact 生成稳定 ID。"""
 
-    identity = f"{wiki_id}\x1f{namespace}\x1f{version}\x1f{artifact_type.value}\x1f{canonical_name}"
-    return "art_" + sha256_text(identity)
+    return "art_" + _identity_digest(
+        wiki_id, namespace, version, artifact_type.value, canonical_name
+    )
 
 
 class SourcePart(KnowledgeModel):
@@ -200,6 +210,10 @@ class KnowledgeDocumentInput(KnowledgeModel):
     source_metadata: dict[str, Any] = Field(default_factory=dict)
     metadata: dict[str, Any] = Field(default_factory=dict)
     parts: tuple[SourcePart, ...] = Field(min_length=1)
+
+    _validate_identity = field_validator(
+        "wiki_id", "rag_collection_id", "namespace", "version", "document_id"
+    )(_identity_component)
 
     @model_validator(mode="after")
     def validate_part_topology(self) -> KnowledgeDocumentInput:
@@ -367,6 +381,10 @@ class MergeRecommendation(KnowledgeModel):
 
 class ArtifactDraft(KnowledgeModel):
     """LLM 提取器返回、尚未发布的一个派生知识候选。"""
+
+    _validate_identity = field_validator("wiki_id", "namespace", "version", "canonical_name")(
+        _identity_component
+    )
 
     artifact_type: ArtifactType
     wiki_id: str = Field(min_length=1, max_length=256)

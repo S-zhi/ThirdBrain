@@ -17,7 +17,10 @@ import threading
 import time
 from abc import ABC, abstractmethod
 from collections import Counter
+from collections.abc import Callable
 from typing import Any, Literal
+
+import httpx
 
 from config import get_dashscope_api_key
 from src.dao.emb.exceptions import EmbedderError
@@ -238,6 +241,27 @@ class TFIDFSparseEncoder:
 # ---------------------------------------------------------------------------
 
 
+class SharedEmbedder:
+    """查询端按需初始化，允许并发首次访问，服务停止接收查询后统一关闭。"""
+
+    def __init__(self, factory: Callable[[], Embedder]) -> None:
+        self._factory = factory
+        self._instance: Embedder | None = None
+        self._lock = threading.Lock()
+
+    def __call__(self) -> Embedder:
+        with self._lock:
+            if self._instance is None:
+                self._instance = self._factory()
+            return self._instance
+
+    def close(self) -> None:
+        with self._lock:
+            if self._instance is not None:
+                self._instance.close()
+                self._instance = None
+
+
 class BailianEmbedder(Embedder):
     """通过 DashScope SDK 请求 Qwen 向量，按配置限制超时与重试。"""
 
@@ -254,6 +278,13 @@ class BailianEmbedder(Embedder):
         self._call = TextEmbedding.call
 
     def _request(self, text: str, mode: Mode, output: str) -> dict[str, Any]:
+        from dashscope.common.error import (  # type: ignore[import-untyped]
+            RequestFailure,
+            ServiceUnavailableError,
+            TimeoutException,
+        )
+
+        last_error: Exception | None = None
         for attempt in range(self._attempts):
             try:
                 response = self._call(
@@ -265,21 +296,40 @@ class BailianEmbedder(Embedder):
                     text_type=mode,
                     request_timeout=self._timeout,
                 )
-            except OSError, TimeoutError:
-                pass
+            except PermissionError as error:
+                raise EmbedderError("百炼请求权限不足") from error
+            except (
+                OSError,
+                httpx.HTTPStatusError,
+                httpx.TransportError,
+                RequestFailure,
+                ServiceUnavailableError,
+                TimeoutException,
+            ) as error:
+                code = getattr(error, "http_code", None)
+                if isinstance(error, httpx.HTTPStatusError):
+                    code = error.response.status_code
+                if isinstance(code, int) and 400 <= code < 500 and code not in (408, 429):
+                    raise EmbedderError(f"百炼 4xx 请求失败 HTTP {code}") from error
+                last_error = error
+            except Exception as error:
+                raise EmbedderError(f"百炼请求失败: {type(error).__name__}") from error
             else:
-                status = response.status_code
+                status = getattr(response, "status_code", None)
+                if not isinstance(status, int):
+                    raise EmbedderError("百炼响应缺少 HTTP 状态码")
                 if status == 200:
-                    payload = response.output
+                    payload = getattr(response, "output", None)
                     rows = payload.get("embeddings") if isinstance(payload, dict) else None
                     if isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict):
                         return rows[0]
                     raise EmbedderError("百炼响应缺少唯一的 embedding")
-                if 400 <= status < 500 and status != 429:
+                if 400 <= status < 500 and status not in (408, 429):
                     raise EmbedderError(f"百炼 4xx 请求失败 HTTP {status}")
+                last_error = EmbedderError(f"HTTP {status}")
             if attempt + 1 < self._attempts:
                 time.sleep(min(2.0, 0.1 * 2**attempt))
-        raise EmbedderError("百炼请求重试耗尽")
+        raise EmbedderError(f"百炼请求重试耗尽: {type(last_error).__name__}") from last_error
 
     def embed_dense(self, text: str, mode: Mode = "document") -> list[float]:
         vector = self._request(text, mode, "dense").get("embedding")
@@ -287,7 +337,13 @@ class BailianEmbedder(Embedder):
             raise EmbedderError("百炼响应缺少 dense 向量")
         if len(vector) != self._dim:
             raise EmbedderError(f"dense 维度不匹配，期望 {self._dim}，实际 {len(vector)}")
-        return [float(value) for value in vector]
+        try:
+            values = [float(value) for value in vector]
+        except (ValueError, TypeError, OverflowError) as error:
+            raise EmbedderError("百炼 dense 向量格式错误") from error
+        if not all(map(math.isfinite, values)):
+            raise EmbedderError("百炼 dense 向量含非有限值")
+        return values
 
     def embed_sparse(self, text: str, mode: Mode = "document") -> dict[int, float]:
         if not text.strip():
@@ -296,12 +352,15 @@ class BailianEmbedder(Embedder):
         if not isinstance(items, list):
             raise EmbedderError("百炼响应缺少 sparse 向量")
         try:
-            return {
-                int(item["index"]): float(item["value"])
-                for item in items
-                if float(item["value"]) > 0
-            }
-        except (KeyError, ValueError, TypeError) as error:
+            sparse = {}
+            for item in items:
+                index, value = int(item["index"]), float(item["value"])
+                if not math.isfinite(value) or index < 0:
+                    raise ValueError("无效的稀疏向量分量")
+                if value > 0:
+                    sparse[index] = value
+            return sparse
+        except (KeyError, ValueError, TypeError, OverflowError) as error:
             raise EmbedderError("百炼 sparse 向量格式错误") from error
 
     def close(self) -> None:

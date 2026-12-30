@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
 from config import get_config
+from src.dao.emb.embedder import SharedEmbedder, build_embedder
 from src.dao.mongo import MongoBootstrap, MongoDatabase, QueryRecordDAO, YamlDocumentDAO
 from src.dao.redis import RedisDatabase
 from src.gateway import (
@@ -122,6 +123,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     - Mongo 失败 → 降级模式，其他 service 也不装配。
     - Redis 失败 → 仅热力图接口降级，Mongo 服务照常工作（独立 try 块）。
     """
+    query_embedder = SharedEmbedder(build_embedder)
     mongo = MongoDatabase()
     redis_db = RedisDatabase()
     redis_connected = False
@@ -146,6 +148,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             QueryRecordDAO(mongo),
             collection_name=collection_name,
             heatmap_counter=heatmap_counter,
+            embedder_factory=query_embedder,
         )
         knowledge_repository = MongoKnowledgeRepository(mongo)
         await knowledge_repository.ensure_indexes()
@@ -175,7 +178,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         )
         app.state.retrieval_pipeline_service = RetrievalPipelineService(
             app.state.knowledge_query_service,
-            RagSourceReader(collection_name),
+            RagSourceReader(collection_name, embedder_factory=query_embedder),
             update_scheduler,
         )
         app.state.rag_construction_service = build_rag_construction_service()
@@ -193,19 +196,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         try:
             import asyncio
 
-            from src.dao.emb.embedder import build_embedder
-
-            embedder = build_embedder()
-            try:
-                await asyncio.to_thread(lambda: embedder.embed_dense("warmup", mode="query"))
-                app.state.embedding_configured = True
-                logger.info("LocalEmbedder warmup succeeded.")
-            except Exception as warmup_err:  # noqa: BLE001 - 预热失败不影响服务启动
-                logger.warning("LocalEmbedder warmup failed: %s", warmup_err)
-            finally:
-                embedder.close()
-        except Exception as embedder_init_err:  # noqa: BLE001 - 可选模型未安装时降级
-            logger.warning("LocalEmbedder build failed during warmup: %s", embedder_init_err)
+            await asyncio.to_thread(lambda: query_embedder().embed_dense("warmup", mode="query"))
+            app.state.embedding_configured = True
+            logger.info("LocalEmbedder warmup succeeded.")
+        except Exception as error:  # noqa: BLE001 - 预热失败允许降级
+            logger.warning("LocalEmbedder warmup failed: %s", type(error).__name__)
 
     try:
         yield
@@ -221,6 +216,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.ready = False
         if app.state.agent_query_service is not None:
             await app.state.agent_query_service.drain_heatmap_tasks()
+        query_embedder.close()
         await redis_db.close()
         await mongo.close()
         _clear_services(app)
