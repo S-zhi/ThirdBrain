@@ -3,104 +3,82 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#d8dad4">
-  <meta name="description" content="ThirdBrain 在代码 Agent 调用陌生 API 前，查清版本、命名空间与参数契约。">
-  <meta property="og:title" content="ThirdBrain | 先查清楚，再让 Agent 动手">
-  <meta property="og:description" content="一个问题，换一份版本准确、来源可信的 API 上下文。">
-  <title>ThirdBrain | 先查清楚，再让 Agent 动手</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath fill='%23f25b2a' d='M0 0h64v64H0z'/%3E%3Cpath fill='%23121411' d='M12 14h40v12H38v26H26V26H12z'/%3E%3C/svg%3E">
-  <link rel="preload" href="assets/editorial-archive.jpg" as="image">
+  <meta name="theme-color" content="#f6f6f2">
+  <meta name="description" content="按命名空间与版本查找 API 文档、参数契约和调用示例。">
+  <title>API 文档检索 · ThirdBrain</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath fill='%23ff602c' d='M0 0h64v64H0z'/%3E%3Cpath fill='%23121411' d='M12 14h40v12H38v26H26V26H12z'/%3E%3C/svg%3E">
   <link rel="preload" href="assets/figtree-black.ttf" as="font" type="font/ttf" crossorigin>
   <link rel="stylesheet" href="css/style.css">
+  <script src="js/app.js" defer></script>
 </head>
 <body>
-  <a class="skip-link" href="#question">跳到询问入口</a>
+  <a class="skip-link" href="#question">跳到查询框</a>
+  <header class="site-header">
+    <a class="wordmark" href="/web/">
+      <svg viewBox="0 0 36 36" width="34" height="34" aria-hidden="true">
+        <path d="M1 9 18 1l17 8-17 8zM1 18l6-3 11 5 11-5 6 3-17 8zM1 27l6-3 11 5 11-5 6 3-17 8z" fill="currentColor"/>
+      </svg>ThirdBrain
+    </a>
+    <span id="health" role="status">正在连接</span>
+  </header>
 
-  <div class="page-shell">
-    <header class="site-header">
-      <a class="wordmark" href="/web/" aria-label="ThirdBrain 首页">
-        <span>THIRD</span>
-        <span>BRAIN</span>
-      </a>
-
-      <div class="scope-readout" aria-label="当前检索范围">
-        <div><small>Namespace</small><strong>com.huawei.cann.ascendc.op.910beta3</strong></div>
-        <div><small>Version</small><strong>910beta3</strong></div>
+  <main>
+    <section class="hero">
+      <div>
+        <div class="eyebrow">API REFERENCE</div>
+        <h1>API 文档检索<span>.</span></h1>
+        <p>按版本和命名空间查找签名、参数与调用示例。</p>
       </div>
-    </header>
+      <img src="assets/editorial-archive.jpg" width="1800" height="1200" alt="">
+    </section>
 
-    <main class="poster" id="main-content">
-      <figure class="archive-visual">
-        <img src="assets/editorial-archive.jpg" width="1800" height="1200" alt="技术文档、黑色档案卡和橙色工业亚克力组成的编辑式静物">
-      </figure>
-
-      <section class="manifesto" aria-labelledby="hero-title">
-        <p class="manifesto-label">Accuracy before generation</p>
-        <h1 id="hero-title">先查清楚<br><span>再让 Agent 动手</span></h1>
-        <p class="manifesto-copy">版本、命名空间、参数契约。一次询问，拿到能执行的上下文。</p>
-      </section>
-
-      <section class="query-stage" aria-labelledby="query-title">
-        <div class="ask-tab" aria-hidden="true">ASK</div>
-        <article class="query-desk" id="queryCard" data-state="input">
-          <form id="queryForm" novalidate>
-            <div class="form-heading">
-              <label id="query-title" for="question">你准备调用什么？</label>
-              <span id="charCount">000 / 1000</span>
-            </div>
-
-            <textarea id="question" name="question" rows="3" maxlength="1000" autocomplete="off" spellcheck="false" placeholder="描述具体的 API 使用意图" aria-describedby="queryHelp queryStatus" required></textarea>
-
-            <div class="access-row">
-              <input type="password" id="serviceKey" aria-label="服务密钥" placeholder="服务密钥（网关已配置可留空）" autocomplete="off">
-              <details>
-                <summary>检索范围</summary>
-                <label>Namespace<input id="namespace" value="com.huawei.cann.ascendc.op.910beta3" spellcheck="false"></label>
-                <label>Version<input id="version" value="910beta3" spellcheck="false"></label>
-              </details>
-            </div>
-            <div class="form-actions">
-              <p id="queryHelp">按 ⌘ Enter 直接提交</p>
-              <button class="ask-button" id="askButton" type="submit">
-                <span>询问</span><b aria-hidden="true">→</b>
-              </button>
-            </div>
-          </form>
-
-          <div class="loading-view" id="loadingView" hidden aria-hidden="true">
-            <div class="loading-word" aria-hidden="true">RECALL</div>
-            <p>正在固定版本范围内查找证据</p>
-            <div class="loading-rule"><i></i></div>
+    <form id="queryForm" novalidate>
+      <fieldset id="controls">
+        <legend class="sr-only">查询条件</legend>
+        <div class="mode-row">
+          <div class="modes" role="group" aria-label="检索方式">
+            <label><input type="radio" name="mode" value="unified" checked><span>综合检索</span></label>
+            <label><input type="radio" name="mode" value="name"><span>精确名称</span></label>
           </div>
-
-          <div class="result-view" id="resultView" hidden aria-hidden="true">
-            <header class="result-header">
-              <span class="result-state" id="resultState">VERIFIED CONTEXT</span>
-              <span class="result-rank" id="resultRank">RANK 01</span>
-            </header>
-            <h2 class="result-title" id="resultTitle"></h2>
-            <div class="result-meta" id="resultMeta"></div>
-            <p class="result-summary" id="resultSummary" hidden></p>
-            <div class="result-content" id="resultContent" hidden></div>
-            <div class="result-actions">
-              <a class="source-link" id="sourceLink" href="#" target="_blank" rel="noopener noreferrer" hidden>官方来源 ↗</a>
-              <button class="reset-button" id="resetButton" type="button">再问一个</button>
-            </div>
-          </div>
-        </article>
-
-        <div class="query-status" id="queryStatus" role="status" aria-live="polite">
-          <p>当前只开放一个入口。结果会在原位返回。</p>
+          <span id="charCount"></span>
         </div>
-      </section>
-    </main>
+        <label for="question" class="sr-only">API 名称或问题</label>
+        <textarea id="question" rows="2" maxlength="1000" autocomplete="off" spellcheck="false"
+          placeholder="输入 API 名称或描述你的调用场景…" required></textarea>
+        <div class="fields">
+          <label>命名空间 <input id="namespace" value="com.huawei.cann.ascendc.op.910beta3" spellcheck="false" required></label>
+          <label>版本 <input id="version" value="910beta3" spellcheck="false" required></label>
+          <label>结果上限
+            <select id="topK">
+              <option>1</option><option selected>3</option><option>5</option><option>10</option><option>20</option>
+            </select>
+          </label>
+          <label class="key">服务密钥
+            <input type="password" id="serviceKey" placeholder="代理已代填可留空" autocomplete="off" aria-describedby="queryHelp">
+          </label>
+        </div>
+        <div class="actions">
+          <p id="queryHelp">密钥仅用于本页请求。使用同源代理时可留空。</p>
+          <span class="shortcut">Ctrl / ⌘ + Enter</span>
+          <button id="askButton" type="submit" disabled>
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+              <circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>
+            </svg>检索文档
+          </button>
+        </div>
+      </fieldset>
+      <p id="queryStatus" role="alert" hidden></p>
+    </form>
 
-    <footer class="site-footer">
-      <p>ThirdBrain</p>
-      <p>Cold API documents, ready when the agent needs them.</p>
-    </footer>
-  </div>
-
-  <script src="js/app.js"></script>
+    <div id="loadingView" role="status" hidden>正在检索当前范围内的文档…</div>
+    <section id="resultView" aria-labelledby="resultState" tabindex="-1" hidden>
+      <div class="result-header">
+        <h2 id="resultState"></h2>
+        <span id="latency"></span>
+        <button id="resetButton" type="button">重新查询 ↑</button>
+      </div>
+      <div id="results"></div>
+    </section>
+  </main>
 </body>
 </html>

@@ -3,9 +3,9 @@ uuid: null
 source:
   source_path: "demo.md"
   source_url: null
-  content_hash: "sha256:0b56582833d4608caedb5831cb250e87d3ee1f34d99da35fd0c3c8ab67fcb9e6"
-  source_markdown: "CreateTensor 创建张量。调用 Tensor *CreateTensor(Desc *desc) 时需传入非空描述符。"
-  preprocess_markdown: "CreateTensor 创建张量。调用 Tensor *CreateTensor(Desc *desc) 时需传入非空描述符。"
+  content_hash: "sha256:dd0bc9242fa87e74ca70bbeb05aa0b23c3006b425a62e94756784cfdd8c96ddc"
+  source_markdown: "CreateTensor 创建张量。调用 Tensor *CreateTensor(Desc *desc) 时需传入非空描述符。返回 Tensor * 指针。示例：Tensor *tensor = CreateTensor(&desc);"
+  preprocess_markdown: "CreateTensor 创建张量。调用 Tensor *CreateTensor(Desc *desc) 时需传入非空描述符。返回 Tensor * 指针。示例：Tensor *tensor = CreateTensor(&desc);"
   resources: []
 documents:
   - name: CreateTensor
@@ -17,11 +17,14 @@ documents:
       description: {value: 根据非空描述符创建张量。, is_ai: false}
       category: {value: function, is_ai: false}
       prerequisites: []
-      examples: []
+      examples:
+        - {value: "Tensor *tensor = CreateTensor(&desc);", is_ai: false}
       product_support: []
       function_details:
         signature: {value: "Tensor *CreateTensor(Desc *desc)", is_ai: false}
-        input_parameters: []
-        output_parameters: []
+        input_parameters:
+          - {name: desc, type: "Desc *", description: 非空张量描述符, is_ai: false}
+        output_parameters:
+          - {name: tensor, type: "Tensor *", description: 新建的张量指针, is_ai: false}
       data_structure:
         fields: []

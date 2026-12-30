@@ -511,22 +511,12 @@ def _finalize_status(record: IngestRunRecord) -> None:
             if record.indexed_count or (record.dry_run and record.parsed_count)
             else "failed"
         )
+    elif record.parsed_count == 0:
+        record.status = "failed"
     elif record.dry_run:
         record.status = "dry_run"
-    elif record.parsed_count == 0:
-        # Nothing parsed — genuine failure (bad path / empty input)
-        record.status = "failed"
-    elif (
-        not record.dry_run
-        and record.indexed_count == 0
-        and record.skipped_count == record.parsed_count
-        and record.parsed_count > 0
-    ):
-        # Entire batch was skipped (idempotent / all-duplicate) — success path
-        record.status = "skipped"
-    elif not record.dry_run and record.indexed_count == 0:
-        # Parsed something but indexed nothing and did not skip all — failure
-        record.status = "failed"
+    elif record.indexed_count == 0:
+        record.status = "skipped" if record.skipped_count == record.parsed_count else "failed"
     else:
         record.status = "succeeded"
 
@@ -593,6 +583,15 @@ def run_ingest(
         records = []
         run_record.parsed_count = 0
     accepted_records, duplicate_errors = reject_duplicate_documents(records)
+    if duplicate_errors and not accepted_records:
+        # 整批重复时仅将内容不同的同 ID 记录视为冲突。摄取时间不属于文档内容。
+        first: dict[str, dict[str, Any]] = {}
+        conflicts: set[str] = set()
+        for record in records:
+            payload = record.model_dump(exclude={"ingested_at"})
+            if first.setdefault(record.chunk_id, payload) != payload:
+                conflicts.add(record.chunk_id)
+        duplicate_errors = [error for error in duplicate_errors if error.source in conflicts]
     run_record.errors.extend(duplicate_errors)
     run_record.skipped_count = len(records) - len(accepted_records)
     run_record.document_ids = [record.chunk_id for record in accepted_records]
@@ -652,7 +651,7 @@ def main() -> int:
         preview_limit=args.preview_limit,
     )
     print(result.model_dump_json(indent=2))
-    return 0 if result.record.status in {"dry_run", "succeeded"} else 1
+    return 0 if result.record.status in {"dry_run", "succeeded", "skipped"} else 1
 
 
 if __name__ == "__main__":
