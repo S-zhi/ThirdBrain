@@ -20,13 +20,14 @@ from src.knowledge import (
     TraceStage,
 )
 from src.knowledge.models import ArtifactStatus, ArtifactType
-from src.knowledge.query_contracts import RetrievalHit
+from src.knowledge.query_contracts import MatchConfidence, RetrievalHit
 from src.knowledge.ranking import fuse_hits
 from src.retrieve import RetrievalPipelineService, RetrievalRoute
 from src.retrieve.pipeline import (
     KnowledgeUpdateServiceScheduler,
     SourceRetrievalHit,
     SourceSearchResult,
+    _ranked_to_hits,
 )
 
 
@@ -223,6 +224,61 @@ async def test_weak_wiki_hit_is_augmented_by_rag() -> None:
     assert len(result.knowledge_hits) == 1
     assert len(result.source_hits) == 1
     assert "LLM_WIKI_UPDATE_NOT_CONFIGURED" not in result.warnings
+
+
+async def test_fallback_preserves_multichannel_wiki_match() -> None:
+    graph = _wiki_item("concept:graph")
+    filler = _wiki_item("concept:filler", weak=True)
+    ranked = fuse_hits(
+        [
+            RetrievalHit(channel=RetrievalChannel.GRAPH, item=graph, raw_score=1.0),
+            RetrievalHit(channel=RetrievalChannel.DENSE, item=filler),
+            RetrievalHit(channel=RetrievalChannel.LEXICAL, item=filler),
+        ],
+        top_k=2,
+    )
+    assert ranked[0].match_confidence == MatchConfidence.WEAK
+    wiki = _wiki_result(graph, filler, weak=True).model_copy(update={"knowledge_hits": ranked})
+    source = FakeSourceReader(SourceSearchResult((_source_hit(),)))
+    service = RetrievalPipelineService(FakeWikiService(wiki), source)
+
+    result = await service.query_knowledge("barrier", _options(), update_wiki=False)
+
+    assert result.strategy.mode == RetrievalRoute.WIKI_PLUS_RAG.value
+    best = result.recall_capsule.items[0]
+    assert best.id == filler.id
+    assert best.rank_signals == ("dense", "lexical")
+    assert best.match_confidence == MatchConfidence.MODERATE
+    assert not result.abstention.recommended
+
+
+def test_refusion_preserves_exact_match() -> None:
+    item = _wiki_item("concept:exact")
+    (ranked,) = fuse_hits(
+        [
+            RetrievalHit(channel=RetrievalChannel.DENSE, item=item),
+            RetrievalHit(channel=RetrievalChannel.EXACT, item=item),
+        ],
+        top_k=2,
+    )
+
+    (merged,) = fuse_hits(_ranked_to_hits(ranked), top_k=2)
+
+    assert merged.rank_signals == ("dense", "exact")
+    assert merged.match_confidence == MatchConfidence.STRONG
+    assert merged.score == ranked.score
+
+
+def test_ranked_to_hits_filters_unknown_and_duplicate_signals() -> None:
+    (item,) = _wiki_result(_wiki_item("concept:graph")).knowledge_hits
+    mixed = item.model_copy(update={"rank_signals": ("unknown", "graph", "graph")})
+    (graph,) = _ranked_to_hits(mixed)
+    assert graph.channel == RetrievalChannel.GRAPH
+    assert graph.raw_score is None
+
+    unknown = item.model_copy(update={"rank_signals": ("unknown",)})
+    (fallback,) = _ranked_to_hits(unknown)
+    assert fallback.channel == RetrievalChannel.DENSE
 
 
 class RecordingUpdateService:
