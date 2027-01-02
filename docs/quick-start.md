@@ -11,6 +11,20 @@
 项目使用 Zvec 保存 API 文档向量，使用 MongoDB 记录查询快照，使用阿里云
 DashScope Qwen 生成查询向量。
 
+## Make 与 Docker Compose
+
+本地依次运行 `make setup`、`make demo-check`、`make demo`。持久化网关需先配置密钥和 MongoDB。用 `make doctor`（`uv run python -m src.cli.doctor`）离线检查配置，或用 `uv run python -m src.cli.doctor --check-connections` 探测 MongoDB 和已启用的 Redis。用 `make serve` 启动网关，存在 `.env` 时会自动加载。
+
+Compose 以下命令任选一条，依次为独立演示、API + MongoDB 7、再启用 Redis。演示与网关默认都使用 8000 端口。
+
+```bash
+docker compose --profile demo up --build demo
+docker compose up --build
+REDIS_ENABLED=true docker compose --profile redis up --build
+```
+
+演示无需配置，密钥见日志。网关默认需要 `KNOWLEDGE_API_KEY` 和 `DASHSCOPE_API_KEY`。若从 `.env.example` 复制配置，请注释掉 `RAG_MONGO_URI` 和 `REDIS_URL`，让容器使用服务名 `mongo` 和 `redis`。可用 `THIRDBRAIN_PORT` 或 `THIRDBRAIN_DEMO_PORT` 更改宿主机端口。
+
 ## 1. 环境要求
 
 - Python 3.14.x
@@ -48,6 +62,7 @@ zvec:
 
 ```bash
 cp .env.example .env
+chmod 600 .env
 ```
 
 编辑 `.env`，至少确认以下配置：
@@ -70,8 +85,7 @@ source .env
 set +a
 ```
 
-这一步不能省略：MongoDB 配置能够自动读取 `.env`，但当前 DashScope embedding
-实现要求 `DASHSCOPE_API_KEY` 已存在于进程环境中。
+直接运行摄取脚本或下方的 uvicorn 命令时，DashScope 需要从进程环境读取 `DASHSCOPE_API_KEY`。使用 `make serve` 时可跳过手动加载。
 
 ## 4. 启动 MongoDB
 

@@ -65,7 +65,7 @@ def test_degraded_startup_has_no_stale_services(monkeypatch: pytest.MonkeyPatch)
         assert "private backend" not in health.text
         assert client.get("/api/v1/heatmap/collections").json()["disabled"]
         assert client.post("/api/v1/agent/query/once", json={}).status_code == 503
-        assert client.get("/openapi.json").json()["info"]["version"] == "1.0.0"
+        assert client.get("/openapi.json").json()["info"]["version"] == "1.2.1"
     mongo.close.assert_awaited_once()
 
 

@@ -227,7 +227,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(
     title="RAG With Cold API Documents",
     description="面向代码 Agent 的 API 文档查询服务。",
-    version="1.0.0",
+    version="1.2.1",
     lifespan=lifespan,
 )
 app.include_router(agent_data_router)

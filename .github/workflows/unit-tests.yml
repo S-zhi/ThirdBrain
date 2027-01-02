@@ -41,6 +41,12 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked
 
+      - name: Lint
+        run: uv run ruff check src tests
+
+      - name: Verify offline demo
+        run: uv run python -m src.cli.demo --check
+
       - name: Run unit tests
         run: uv run pytest tests/unit --junitxml=test-results.xml
 
@@ -102,3 +108,11 @@ jobs:
           name: junit-test-report
           path: test-results.xml
           if-no-files-found: warn
+
+  docker-build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+      - run: docker build -t thirdbrain:ci .
