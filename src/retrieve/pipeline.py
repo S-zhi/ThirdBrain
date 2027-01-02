@@ -419,23 +419,16 @@ def _source_hits_to_ranked(
     return fuse_hits(retrieval_hits, top_k=top_k)
 
 
-def _ranked_to_hit(item: RankedKnowledgeItem) -> RetrievalHit:
-    channel = RetrievalChannel.DENSE
-    for signal in item.rank_signals:
-        try:
-            channel = RetrievalChannel(signal)
-            break
-        except ValueError:
-            continue
+def _ranked_to_hits(item: RankedKnowledgeItem) -> list[RetrievalHit]:
+    """每个有效通道只还原一次命中，避免把融合分数当作图关系强度。"""
+    channels = [channel for channel in RetrievalChannel if channel.value in item.rank_signals]
     base_item = KnowledgeItem(
         **item.model_dump(exclude={"score", "match_confidence", "rank_signals"})
     )
-    return RetrievalHit(
-        channel=channel,
-        ranking=f"wiki:{channel.value}",
-        item=base_item,
-        raw_score=item.score,
-    )
+    return [
+        RetrievalHit(channel=channel, item=base_item)
+        for channel in channels or [RetrievalChannel.DENSE]
+    ]
 
 
 def _cache_misses(
@@ -593,15 +586,11 @@ class RetrievalPipelineService:
             wiki_id=options.scope.wiki_id,
             top_k=min(max(options.top_k * 2, options.top_k), 50),
         )
-        wiki_retrieval_hits = [_ranked_to_hit(item) for item in wiki_items]
-        source_retrieval_hits = [_ranked_to_hit(item) for item in source_ranked]
-        merged_ranked = list(
-            fuse_hits(
-                [*wiki_retrieval_hits, *source_retrieval_hits],
-                top_k=max(options.top_k, BUDGETS[options.budget].item_limit),
-            )
+        # 保留两侧各自的候选顺序，由 fuse_hits 按通道统一计算 RRF 名次。
+        ranked = fuse_hits(
+            [hit for item in (*wiki_items, *source_ranked) for hit in _ranked_to_hits(item)],
+            top_k=max(options.top_k, BUDGETS[options.budget].item_limit),
         )
-        ranked = tuple(merged_ranked)
 
         cache_misses = _cache_misses(source_hits, wiki_items, wiki_id=options.scope.wiki_id)
         enrichment_requests = _enrichment_requests(source_hits, cache_misses)

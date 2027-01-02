@@ -5,7 +5,32 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import pytest
+import yaml
+
+from src.dao.emb.doc import extract_version_from_namespace
 from src.script import ingest
+
+
+@pytest.mark.parametrize(
+    ("namespace", "version", "expected"),
+    [
+        ("org.example.tensor", "v1", "org.example.tensor.v1"),
+        ("org.example.tensor.v2", "v2", "org.example.tensor.v2"),
+        ("org.v1.example.tensor", "v1", "org.v1.example.tensor.v1"),
+        ("v1", "v1", "v1"),
+    ],
+)
+def test_project_v21_version_suffix(namespace: str, version: str, expected: str) -> None:
+    demo = Path(__file__).resolve().parents[2] / "examples" / "demo.yaml"
+    package = yaml.safe_load(demo.read_text(encoding="utf-8"))
+    document = {**package["documents"][0], "namespace": namespace, "version": version}
+
+    record = ingest.project_v21_document(package, document)
+
+    assert record["namespace"] == expected
+    assert record["chunk_id"] == f"{expected}.{document['name']}"
+    assert extract_version_from_namespace(record["namespace"]) == version
 
 
 def _write_yaml(path: Path, *, chunk_id: str, name: str) -> None:

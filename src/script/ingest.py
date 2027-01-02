@@ -211,7 +211,7 @@ def project_v21_document(
     if not isinstance(input_parameters, list) or not isinstance(output_parameters, list):
         raise IngestInputError(f"Schema 2.1 document {name!r} 的参数必须是列表")
     normalized_name = re.sub(r"[^0-9A-Za-z_.-]+", "_", name).strip("_") or name
-    namespace_has_version = version in namespace.split(".")
+    namespace_has_version = namespace == version or namespace.endswith(f".{version}")
     identity_namespace = namespace if namespace_has_version else f"{namespace}.{version}"
     chunk_id = f"{identity_namespace}.{normalized_name}"
     summary = _v21_text(use.get("summary"))
