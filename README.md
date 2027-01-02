@@ -30,6 +30,20 @@ uv run python -m src.cli.demo
 
 演示将[虚构 API](examples/demo.yaml) 写入临时 Zvec 集合，使用确定性词项散列，内存仅保留最近 100 条查询快照。无需外部密钥、模型下载、MongoDB 或 Redis。Ctrl+C 停止后数据清除。覆盖范围和限制见 [v1 交付说明](docs/V1_DELIVERY.md)。
 
+### Make 与 Docker Compose
+
+本地依次运行 `make setup`、`make demo-check`、`make demo`。持久化网关需先配置密钥和 MongoDB。用 `make doctor`（`uv run python -m src.cli.doctor`）离线检查配置，或用 `uv run python -m src.cli.doctor --check-connections` 探测 MongoDB 和已启用的 Redis。用 `make serve` 启动网关，存在 `.env` 时会自动加载。
+
+Compose 以下命令任选一条，依次为独立演示、API + MongoDB 7、再启用 Redis。演示与网关默认都使用 8000 端口。
+
+```bash
+docker compose --profile demo up --build demo
+docker compose up --build
+REDIS_ENABLED=true docker compose --profile redis up --build
+```
+
+演示无需配置，密钥见日志。网关默认需要 `KNOWLEDGE_API_KEY` 和 `DASHSCOPE_API_KEY`。若从 `.env.example` 复制配置，请注释掉 `RAG_MONGO_URI` 和 `REDIS_URL`，让容器使用服务名 `mongo` 和 `redis`。可用 `THIRDBRAIN_PORT` 或 `THIRDBRAIN_DEMO_PORT` 更改宿主机端口。
+
 ## 30 秒了解
 
 ```mermaid

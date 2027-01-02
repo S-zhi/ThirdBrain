@@ -124,7 +124,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             reset_config()
 
 
-app = FastAPI(title="ThirdBrain Demo", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="ThirdBrain Demo", version="1.2.1", lifespan=lifespan)
 app.include_router(gateway_router)
 app.include_router(retrieval_router)
 app.post(INDEX_URL, response_model=ZvecIndexResponse, dependencies=[Depends(require_service_auth)])(
@@ -189,6 +189,7 @@ def verify(key: str) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="运行端到端验证后退出")
+    parser.add_argument("--host", default="127.0.0.1", help="监听地址")
     parser.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()
     key = os.getenv("KNOWLEDGE_API_KEY", "").strip()
@@ -200,8 +201,8 @@ def main() -> None:
     if args.check:
         verify(key)
     else:
-        print(f"http://127.0.0.1:{args.port}/web/  输入 CreateTensor", flush=True)
-        uvicorn.run(app, host="127.0.0.1", port=args.port)
+        print(f"http://{args.host}:{args.port}/web/  输入 CreateTensor", flush=True)
+        uvicorn.run(app, host=args.host, port=args.port)
 
 
 if __name__ == "__main__":

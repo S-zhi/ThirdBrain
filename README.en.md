@@ -30,6 +30,20 @@ Expect `PASS health web auth ingest name batch semantic scope retrieval`. The la
 
 The demo imports [a fictional API](examples/demo.yaml) into a temporary Zvec collection, uses deterministic token hashing and keeps up to 100 query snapshots in memory. It needs no credentials, model downloads, MongoDB or Redis. Ctrl+C discards the data. See [v1 delivery notes](docs/V1_DELIVERY.md) for coverage and limits.
 
+### Make and Docker Compose
+
+Run `make setup`, `make demo-check`, then `make demo` locally. For the persistent gateway, configure the keys and MongoDB first. Run `make doctor` (`uv run python -m src.cli.doctor`) offline or `uv run python -m src.cli.doctor --check-connections` to ping MongoDB and enabled Redis. Start the gateway with `make serve`, which loads `.env` if present.
+
+Choose one Compose command below for the standalone demo, API with MongoDB 7, or API with MongoDB and Redis. Both the demo and gateway default to port 8000.
+
+```bash
+docker compose --profile demo up --build demo
+docker compose up --build
+REDIS_ENABLED=true docker compose --profile redis up --build
+```
+
+The demo prints a temporary key in the logs. The default gateway needs `KNOWLEDGE_API_KEY` and `DASHSCOPE_API_KEY`. If you copied `.env.example`, comment out `RAG_MONGO_URI` and `REDIS_URL` so containers use the service names `mongo` and `redis`. Override host ports with `THIRDBRAIN_PORT` or `THIRDBRAIN_DEMO_PORT`.
+
 ## Understand it in 30 seconds
 
 ```mermaid
